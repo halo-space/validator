@@ -27,8 +27,7 @@ impl Locale {
 
     /// Parses a locale resource from YAML text.
     pub fn from_yaml(yaml: impl AsRef<str>) -> Result<Self, Error> {
-        let resource =
-            serde_yaml_rust2::from_str::<Resource>(yaml.as_ref()).map_err(invalid_error)?;
+        let resource = serde_saphyr::from_str::<Resource>(yaml.as_ref()).map_err(invalid_error)?;
         Self::from_resource(resource)
     }
 
