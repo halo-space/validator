@@ -47,7 +47,7 @@ struct Inner {
 impl Schema {
     /// Parses a schema from YAML text.
     pub fn from_yaml(yaml: impl AsRef<str>) -> Result<Self, Error> {
-        let value = serde_yaml_ng::from_str::<JsonValue>(yaml.as_ref()).map_err(|error| {
+        let value = serde_yaml_rust2::from_str::<JsonValue>(yaml.as_ref()).map_err(|error| {
             Error::InvalidSchema {
                 reason: error.to_string(),
             }
