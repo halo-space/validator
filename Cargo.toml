@@ -25,7 +25,7 @@ serde-saphyr = { version = "3.0.0-rc.1" }
 thiserror = "2"
 unicode-ident = "1"
 url = { version = "2", optional = true }
-validator-derive = { package = "halo-validator-derive", version = "0.2.1", path = "derive" }
+validator-derive = { package = "halo-validator-derive", version = "0.3.0", path = "derive" }
 
 [lib]
 name = "halo"
