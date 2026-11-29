@@ -1,6 +1,7 @@
 use halo::validator::prelude::*;
 use serde::Serialize;
 use serde_json::json;
+use std::sync::Arc;
 
 struct Yielding;
 
@@ -62,4 +63,22 @@ async fn validation_futures_can_move_between_threads() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shared_validator_is_safe_under_concurrent_cache_access() {
+    let validator = Arc::new(Validator::new());
+    let tasks = (0..32)
+        .map(|_| {
+            let validator = Arc::clone(&validator);
+            tokio::spawn(async move {
+                validator.value(&"ok", "required").await.unwrap();
+                validator.value(&"user@example.com", "email").await.unwrap();
+            })
+        })
+        .collect::<Vec<_>>();
+
+    for task in tasks {
+        task.await.unwrap();
+    }
 }
