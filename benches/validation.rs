@@ -3,6 +3,20 @@ use halo::validator::prelude::*;
 use serde_json::json;
 use std::hint::black_box;
 
+#[derive(Validate)]
+struct BenchItem {
+    #[validate(required, length(min = 3))]
+    name: String,
+}
+
+#[derive(Validate)]
+struct BenchPayload {
+    #[validate(nested)]
+    item: BenchItem,
+    #[validate(dive(required, length(min = 3)))]
+    tags: Vec<String>,
+}
+
 fn validation(c: &mut Criterion) {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let validator = Validator::new();
@@ -29,6 +43,16 @@ fn validation(c: &mut Criterion) {
         bench.iter(|| {
             runtime.block_on(alias_validator.value(black_box(&"user@example.com"), "contact"))
         })
+    });
+
+    let payload = BenchPayload {
+        item: BenchItem {
+            name: "payload".to_owned(),
+        },
+        tags: vec!["alpha".to_owned(), "bravo".to_owned(), "charlie".to_owned()],
+    };
+    c.bench_function("struct/nested_and_dive", |bench| {
+        bench.iter(|| runtime.block_on(validator.validate(black_box(&payload))))
     });
 }
 
