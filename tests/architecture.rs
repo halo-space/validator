@@ -1,3 +1,5 @@
+#![cfg(feature = "format")]
+
 use halo::validator::prelude::*;
 use serde_json::json;
 

@@ -1,3 +1,5 @@
+#![cfg(feature = "format")]
+
 use halo::validator::prelude::*;
 
 fn fields(error: halo::validator::Error) -> Vec<halo::validator::FieldError> {

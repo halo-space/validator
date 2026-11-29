@@ -1,3 +1,5 @@
+#![cfg(feature = "format")]
+
 include!("core/derive.rs");
 include!("core/direct.rs");
 include!("core/schema/basic.rs");
