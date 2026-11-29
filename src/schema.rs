@@ -30,7 +30,7 @@ pub(crate) fn internal_rule_names() -> impl Iterator<Item = &'static str> {
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct SchemaId(String);
+pub(crate) struct SchemaId(Arc<str>);
 
 #[derive(Clone, Debug)]
 /// A strict dynamic validation schema parsed from YAML or JSON.
@@ -80,7 +80,7 @@ impl Schema {
             .as_object()
             .ok_or_else(|| invalid("schema must be an object"))?;
         reject_unknown_keys(object, &["fields"], "schema")?;
-        let id = SchemaId(fingerprint(&value));
+        let id = SchemaId(Arc::from(fingerprint(&value)));
         let fields = object
             .get("fields")
             .and_then(JsonValue::as_object)
