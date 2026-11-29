@@ -9,7 +9,7 @@ mod tests;
 
 pub(crate) use self::parser::parse_expression;
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[doc(hidden)]
 pub struct Spec {
     name: String,

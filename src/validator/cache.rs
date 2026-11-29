@@ -21,7 +21,7 @@ impl<T> RwLockExt<T> for RwLock<T> {
     }
 }
 
-#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) struct SpecKey {
     spec: Spec,
     items: bool,

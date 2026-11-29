@@ -1,12 +1,12 @@
 #![allow(missing_docs)]
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum RawParam {
     Text(String),
     List(Vec<String>),
 }
 
-#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RawParams {
     positional: Vec<String>,
     named: Vec<(String, RawParam)>,

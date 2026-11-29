@@ -29,7 +29,7 @@ pub(crate) fn internal_rule_names() -> impl Iterator<Item = &'static str> {
     [TYPE_FAILURE].into_iter()
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct SchemaId(Arc<str>);
 
 #[derive(Clone, Debug)]

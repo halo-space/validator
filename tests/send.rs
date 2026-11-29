@@ -73,7 +73,10 @@ async fn shared_validator_is_safe_under_concurrent_cache_access() {
             let validator = Arc::clone(&validator);
             tokio::spawn(async move {
                 validator.value(&"ok", "required").await.unwrap();
-                validator.value(&"user@example.com", "email").await.unwrap();
+                validator
+                    .value(&"valid-value", "required,length(min=3)")
+                    .await
+                    .unwrap();
             })
         })
         .collect::<Vec<_>>();
