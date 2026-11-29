@@ -54,6 +54,16 @@ fn validation(c: &mut Criterion) {
     c.bench_function("struct/nested_and_dive", |bench| {
         bench.iter(|| runtime.block_on(validator.validate(black_box(&payload))))
     });
+
+    let large_payload = BenchPayload {
+        item: BenchItem {
+            name: "payload".to_owned(),
+        },
+        tags: (0..64).map(|index| format!("tag-{index:02}")).collect(),
+    };
+    c.bench_function("struct/large_dive", |bench| {
+        bench.iter(|| runtime.block_on(validator.validate(black_box(&large_payload))))
+    });
 }
 
 criterion_group!(benches, validation);
