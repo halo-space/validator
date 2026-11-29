@@ -1,5 +1,6 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use halo::validator::prelude::*;
+use serde_json::json;
 use std::hint::black_box;
 
 fn validation(c: &mut Criterion) {
@@ -10,6 +11,24 @@ fn validation(c: &mut Criterion) {
     });
     c.bench_function("value/required", |bench| {
         bench.iter(|| runtime.block_on(validator.value(black_box(&"value"), "required")))
+    });
+
+    let schema =
+        Schema::from_yaml("fields:\n  email:\n    type: string\n    rules:\n      - email\n")
+            .expect("benchmark schema must parse");
+    let schema_validator = Validator::with_schema(schema);
+    let data = json!({"email": "user@example.com"});
+    c.bench_function("schema/check_map_cached", |bench| {
+        bench.iter(|| runtime.block_on(schema_validator.check_map(black_box(&data))))
+    });
+
+    let alias_validator = Validator::new()
+        .alias("contact", "email")
+        .expect("benchmark alias must compile");
+    c.bench_function("value/alias_cached", |bench| {
+        bench.iter(|| {
+            runtime.block_on(alias_validator.value(black_box(&"user@example.com"), "contact"))
+        })
     });
 }
 
