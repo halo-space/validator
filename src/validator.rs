@@ -244,13 +244,6 @@ impl Validator {
         validator
     }
 
-    /// Creates a schema-configured validator through the fallible constructor.
-    pub fn try_with_schema(schema: Schema) -> Result<Self, Error> {
-        let mut validator = Self::try_new()?;
-        validator.schema = Some(schema);
-        Ok(validator)
-    }
-
     /// Validates a value through its [`Validate`] implementation.
     pub async fn validate<T: Validate>(&self, value: &T) -> Result<(), Error> {
         value.validate(self).await

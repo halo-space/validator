@@ -14,7 +14,7 @@ halo = { package = "halo-validator", version = "0.3" }
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.3.3" }
+halo = { package = "halo-validator", version = "=0.4.0" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -136,9 +136,9 @@ struct Signup {
 
 ```rust
 let validator = Validator::new();
-validator.partial(&user, ["name", "profile.email"])?;
-validator.except(&user, ["password_hash"])?;
-validator.filter(&user, |namespace| namespace.as_str().starts_with("profile"))?;
+validator.partial(&user, ["name", "profile.email"]).await?;
+validator.except(&user, ["password_hash"]).await?;
+validator.filter(&user, |namespace| namespace.as_str().starts_with("profile")).await?;
 ```
 
 选择路径使用相对结构体字段名，不包含根类型名。
@@ -275,7 +275,7 @@ let validator = Validator::new();
 
 ```rust
 let validator = Validator::try_new()?;
-let validator = Validator::try_with_schema(schema)?;
+let validator = Validator::with_schema(schema);
 ```
 
 生产构建建议固定具体版本，并提交 `Cargo.lock`，避免依赖内容无提示变化。
