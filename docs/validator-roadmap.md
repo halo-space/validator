@@ -41,7 +41,7 @@ struct User {
     email: String,
 }
 
-Validator::new().validate(&user)?;
+Validator::new().validate(&user).await?;
 ```
 
 自定义 rule / alias 示例：
@@ -50,7 +50,7 @@ Validator::new().validate(&user)?;
 Validator::new()
     .alias("username", "required,length(min=3,max=20)")?
     .rule("slug", Slug)?
-    .validate(&user)?;
+    .validate(&user).await?;
 ```
 
 ## V1 API Spec 与命名约束
@@ -83,8 +83,8 @@ impl Validator {
 
 约束：
 
-- `Validator::new().validate(&user)?` 必须可用。
-- `Validator::new().alias(...)? .rule(...)? .validate(&user)?` 必须可用，这个写法是公开 API 约束，不能被实现方案影响。
+- `Validator::new().validate(&user).await?` 必须可用。
+- `Validator::new().alias(...)? .rule(...)? .validate(&user).await?` 必须可用，这个写法是公开 API 约束，不能被实现方案影响。
 - `rule(...)` 和 `alias(...)` 是 `Validator` 本体上的 by-value 链式方法，返回 `std::result::Result<Self, Error>`。
 - `validate(...)` 使用 `&self`，返回 `std::result::Result<(), Error>`。
 - 不定义 `ValidatorResult`、`ValidationResult`、`RuleResult` 这类别名。
@@ -356,8 +356,8 @@ regex = "1"
 
 硬约束：
 
-- `Validator::new().validate(&user)?` 是最小成功路径。
-- `Validator::new().alias(...)? .rule(...)? .validate(&user)?` 是自定义配置路径。
+- `Validator::new().validate(&user).await?` 是最小成功路径。
+- `Validator::new().alias(...)? .rule(...)? .validate(&user).await?` 是自定义配置路径。
 - 如果 `bon` 的生成方式要求把公开 API 改成 `Validator::builder().alias(...).build()?`，则不用 `bon`，我们自己实现 `Validator` 链式方法。
 - `alias(...)` / `rule(...)` 这种主链路方法本身很简单，优先手写，避免为了工具牺牲 API。
 - 不为了使用 `bon` 而新增用户可见的 `ValidatorBuilder` 类型。
@@ -801,7 +801,7 @@ Validator::new().value(&email, "required,email")?;
 Validator::new()
     .alias("username", "required,length(min=3,max=20)")?
     .rule("slug", Slug)?
-    .validate(&user)?;
+    .validate(&user).await?;
 ```
 
 字段使用示意：

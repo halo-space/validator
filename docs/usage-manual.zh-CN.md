@@ -227,7 +227,7 @@ Alias 用于复用规则组合：
 ```rust
 let validator = Validator::new()
     .alias("username", "required,length(min=3,max=20)")?;
-validator.validate(&user)?;
+validator.validate(&user).await?;
 ```
 
 自定义规则实现 `Rule`：

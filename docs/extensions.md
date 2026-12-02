@@ -89,7 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     Validator::new()
         .rule("slug", Slug)?
-        .validate(&post)?;
+        .validate(&post).await?;
 
     Ok(())
 }

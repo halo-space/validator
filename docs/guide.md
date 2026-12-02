@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         age: 42,
     };
 
-    Validator::new().validate(&user)?;
+    Validator::new().validate(&user).await?;
     Ok(())
 }
 ```
@@ -39,11 +39,11 @@ rules:
 ```rust
 let validator = Validator::new();
 
-validator.partial(&user, ["name", "profile.email"])?;
-validator.except(&user, ["password_hash"])?;
+validator.partial(&user, ["name", "profile.email"]).await?;
+validator.except(&user, ["password_hash"]).await?;
 validator.filter(&user, |namespace| {
     matches!(namespace.as_str(), "profile" | "profile.email")
-})?;
+}).await?;
 ```
 
 Selectors use relative Rust struct namespaces, without the root type name.
@@ -374,7 +374,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         updated_at: now + Duration::from_secs(1),
     };
 
-    Validator::new().validate(&event)?;
+    Validator::new().validate(&event).await?;
     Validator::new().value(&event.created_at, "lte")?;
     Ok(())
 }

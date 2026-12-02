@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         age: 42,
     };
 
-    Validator::new().validate(&user)?;
+    Validator::new().validate(&user).await?;
     Ok(())
 }
 ```
@@ -38,11 +38,11 @@ derive 模型可以只校验部分字段，不需要复制一套结构体或规�
 ```rust
 let validator = Validator::new();
 
-validator.partial(&user, ["name", "profile.email"])?;
-validator.except(&user, ["password_hash"])?;
+validator.partial(&user, ["name", "profile.email"]).await?;
+validator.except(&user, ["password_hash"]).await?;
 validator.filter(&user, |namespace| {
     matches!(namespace.as_str(), "profile" | "profile.email")
-})?;
+}).await?;
 ```
 
 selector 使用相对的 Rust struct namespace，不包含根类型名。嵌套字段使用点分路径，
@@ -316,7 +316,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         updated_at: now + Duration::from_secs(1),
     };
 
-    Validator::new().validate(&event)?;
+    Validator::new().validate(&event).await?;
     Validator::new().value(&event.created_at, "lte")?;
     Ok(())
 }
