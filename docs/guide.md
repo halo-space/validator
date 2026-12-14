@@ -201,6 +201,10 @@ child. Absent or unselected children do not consume a level. Schema
 compilation checks all declared child scopes, including empty `fields`,
 and reports `Error::InvalidSchema` before reading input.
 
+Struct depth errors include the full path from the root field, such as
+`groups["east"].children[0].children[1]`. Schema depth errors use the
+declaration path, such as `groups.children`, without runtime indices.
+
 ## Collection Dive
 
 Use `dive(...)` when rules should apply to each collection element.

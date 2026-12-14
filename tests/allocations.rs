@@ -83,7 +83,7 @@ async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     ALLOC.store(0, Relaxed);
     v.validate(&table).await.unwrap();
     let nested = ALLOC.load(Relaxed);
-    assert!(nested < 8 * N, "nested allocated {nested} times");
+    assert!(nested < 64, "nested allocated {nested} times");
 
     let schema = Schema::from_yaml(
         r#"
@@ -101,5 +101,16 @@ fields:
     ALLOC.store(0, Relaxed);
     bound.check_map(&data).await.unwrap();
     let schema = ALLOC.load(Relaxed);
-    assert!(schema < 3 * N, "schema allocated {schema} times");
+    assert!(schema < 64, "schema allocated {schema} times");
+
+    let schema = Schema::from_yaml(
+        "fields:\n  rows:\n    type: array\n    rules: [{unique: id}]\n    fields:\n      id: {type: int, rules: [required]}",
+    ).unwrap();
+    let bound = Validator::with_schema(schema);
+    let data = json!({"rows": (1..=N).map(|id| json!({"id": id})).collect::<Vec<_>>()});
+    bound.check_map(&data).await.unwrap();
+    ALLOC.store(0, Relaxed);
+    bound.check_map(&data).await.unwrap();
+    let projected = ALLOC.load(Relaxed);
+    assert!(projected < 64, "schema unique allocated {projected} times");
 }

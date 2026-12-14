@@ -98,7 +98,7 @@ async fn schema_limits_cover_arrays_before_preflight_or_serialization() {
             };
             let v = bound(1);
             assert!(
-                matches!(v.prepare(),Err(Error::InvalidSchema{reason}) if reason.contains("depth"))
+                matches!(v.prepare(), Err(Error::InvalidSchema { reason }) if reason.contains("depth") && reason.ends_with("at 'child.child'"))
             );
             assert!(matches!(
                 v.check_map(&json!({})).await,
@@ -139,7 +139,7 @@ async fn deep_schema_is_rejected_before_validation() {
         v.check_serde(&data).await.unwrap();
         assert!(matches!(
             Schema::from_json(schema_text(33, ty)),
-            Err(Error::InvalidSchema { .. })
+            Err(Error::InvalidSchema { reason }) if reason.contains(&vec!["child"; 33].join("."))
         ));
         assert!(matches!(
             Schema::from_yaml(schema_text(40, ty)),
@@ -178,4 +178,55 @@ async fn serde_stops_a_recursive_serializer_before_stack_exhaustion() {
     }
     let v = Validator::with_schema(Schema::from_json(r#"{"fields":{}}"#).unwrap());
     depth_error(v.check_serde(&Loop).await);
+}
+
+#[tokio::test]
+async fn depth_diagnostics_keep_the_full_path_in_every_selection_mode() {
+    #[derive(Validate)]
+    struct Root {
+        #[validate(dive(keys(required), values(nested)))]
+        groups: std::collections::BTreeMap<String, Node>,
+    }
+
+    let root = Root {
+        groups: [(String::from("a.\"b"), tree(2))].into(),
+    };
+    let path = r#"groups["a.\"b"].children[0].children[0]"#;
+    for fast in [false, true] {
+        let v = Validator::from(Config::new().depth(2).fail_fast(fast));
+        for result in [
+            v.validate(&root).await,
+            v.partial(&root, [path]).await,
+            v.except(&root, [r#"groups["a.\"b"].label"#]).await,
+            v.filter(&root, |_| true).await,
+        ] {
+            let Err(Error::InvalidData { reason }) = result else {
+                panic!("expected depth error, got {result:?}")
+            };
+            assert!(reason.ends_with(&format!("at '{path}'")), "{reason}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn recursive_optional_rows_reuse_storage_without_losing_indices() {
+    #[derive(Validate)]
+    struct Branch {
+        #[validate(dive(nested))]
+        children: Vec<Option<Branch>>,
+    }
+    let root = Branch {
+        children: vec![
+            None,
+            Some(Branch {
+                children: vec![None, Some(Branch { children: vec![] })],
+            }),
+        ],
+    };
+    Validator::new().validate(&root).await.unwrap();
+    let limited = Validator::from(Config::new().depth(1));
+    assert!(matches!(
+        limited.validate(&root).await,
+        Err(Error::InvalidData { reason }) if reason.contains("children[1].children[1]")
+    ));
 }

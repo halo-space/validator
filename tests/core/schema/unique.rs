@@ -512,3 +512,38 @@ fields:
     assert_eq!(param_list(&fields[0], "fields"), vec!["nickname"]);
 }
 
+#[tokio::test]
+async fn schema_rows_keep_indices_and_sibling_values_after_invalid_items() {
+    for rules in ["[]", "[{unique: id}]"] {
+        let schema = Schema::from_yaml(format!(
+            r#"
+fields:
+  rows:
+    type: array
+    rules: {rules}
+    fields:
+      id: {{type: int, rules: [required]}}
+      copy: {{type: int, rules: [{{eq_field: id}}]}}
+"#
+        )).unwrap();
+        let v = Validator::with_schema(schema);
+        let data = json!({"rows": [
+            null,
+            {"id": 1, "copy": 1},
+            3,
+            {"id": 2, "copy": 1},
+            {"id": 3, "copy": 3}
+        ]});
+        for result in [v.check_map(&data).await, v.check_serde(&data).await] {
+            let errors = fields(result.unwrap_err());
+            let paths: Vec<_> = errors.iter()
+                .map(|err| (err.namespace().as_str(), err.rule()))
+                .collect();
+            assert_eq!(paths, [
+                ("rows[0]", "type"),
+                ("rows[2]", "type"),
+                ("rows[3].copy", "eq_field"),
+            ]);
+        }
+    }
+}

@@ -8,7 +8,7 @@ use super::Validator;
 
 #[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) struct SpecKey {
-    spec: Spec,
+    spec: &'static Spec,
     items: bool,
 }
 
@@ -60,18 +60,18 @@ impl Validator {
         Ok(Arc::clone(self.schema_cache.get_or_init(|| tree)))
     }
 
-    pub(super) fn compile_spec(&self, spec: Spec, items: bool) -> Result<Arc<Group>, Error> {
+    pub(super) fn compile_spec(
+        &self,
+        spec: &'static Spec,
+        items: bool,
+    ) -> Result<Arc<Group>, Error> {
         let key = SpecKey { spec, items };
         if let Some(group) = self.spec_cache.get(&key) {
             self.metrics.hit_spec();
             return Ok(group);
         }
         self.metrics.miss_spec();
-        let group = Arc::new(Group::compile_spec(
-            &key.spec,
-            &self.config.registry,
-            items,
-        )?);
+        let group = Arc::new(Group::compile_spec(key.spec, &self.config.registry, items)?);
         Ok(self.spec_cache.insert(key, group))
     }
 }

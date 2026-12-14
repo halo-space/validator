@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.3" }
+halo = { package = "halo-validator", version = "=0.5.4" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。

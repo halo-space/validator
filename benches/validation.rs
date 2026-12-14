@@ -18,6 +18,12 @@ struct BenchPayload {
     tags: Vec<String>,
 }
 
+#[derive(Validate)]
+struct Batch {
+    #[validate(dive(nested))]
+    rows: Vec<BenchItem>,
+}
+
 fn validation(c: &mut Criterion) {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let validator = Validator::new();
@@ -96,6 +102,21 @@ fn validation(c: &mut Criterion) {
         bench.iter(|| {
             runtime
                 .block_on(validator.validate(black_box(&large_payload)))
+                .unwrap()
+        })
+    });
+    let batch = Batch {
+        rows: (0..1024)
+            .map(|_| BenchItem {
+                name: "hello".into(),
+            })
+            .collect(),
+    };
+    runtime.block_on(validator.validate(&batch)).unwrap();
+    c.bench_function("struct/1024/nested", |bench| {
+        bench.iter(|| {
+            runtime
+                .block_on(validator.validate(black_box(&batch)))
                 .unwrap()
         })
     });

@@ -33,87 +33,35 @@ pub(super) fn build_checks(
 
     for rule in rules {
         match rule {
-            RuleAttr::Rule { name, params } => {
-                if has_nested && name == "required" {
-                    if is_option {
-                        checks.execute.push(quote! {
-                            if !skip_rest {
-                                validator.__validate_required_option(
-                                    &mut errors,
-                                    #target,
-                                    #value,
-                                    context,
-                                )?;
-                            }
-                        });
-                    }
-                    continue;
+            RuleAttr::Rule { name, .. } if has_nested && name == "required" => {
+                if is_option {
+                    checks.execute.push(quote! {
+                        if !skip_rest {
+                            validator.__validate_required_option(
+                                &mut errors,
+                                #target,
+                                #value,
+                                context,
+                            )?;
+                        }
+                    });
                 }
-
-                let inserts = build_params(&params);
-                let spec = next_ident("spec", spec_index);
-                let validate =
-                    build_preflight(value_type, type_only, &preflight_target, &value, &spec);
-                checks.preflight.push(quote! {
-                    let #spec = {
-                        let mut params = #crate_path::__private::RawParams::new();
-                        #(#inserts)*
-                        #crate_path::__private::Spec::with_params(#name, params)
-                    };
-                    #validate
-                });
-                checks.execute.push(quote! {{
-                    if !skip_rest {
-                        if validator.__validate_spec(
-                            &mut errors,
-                            #target,
-                            #value,
-                            &#spec,
-                            context,
-                            self,
-                        ).await? {
-                            skip_rest = true;
-                        }
-                    }
-                }});
             }
-            RuleAttr::Alias(alias) => {
-                let spec = next_ident("spec", spec_index);
-                let validate =
-                    build_preflight(value_type, type_only, &preflight_target, &value, &spec);
-                checks.preflight.push(quote! {
-                    let #spec = #crate_path::__private::Spec::with_params(
-                        #alias,
-                        #crate_path::__private::RawParams::new(),
-                    );
-                    #validate
-                });
-                checks.execute.push(quote! {{
-                    if !skip_rest {
-                        if validator.__validate_spec(
-                            &mut errors,
-                            #target,
-                            #value,
-                            &#spec,
-                            context,
-                            self,
-                        ).await? {
-                            skip_rest = true;
-                        }
+            RuleAttr::Rule { ref name, .. }
+            | RuleAttr::FieldRule { ref name, .. }
+            | RuleAttr::Alias(ref name) => {
+                let inserts = match &rule {
+                    RuleAttr::Rule { params, .. } | RuleAttr::FieldRule { params, .. } => {
+                        build_params(params)
                     }
-                }});
-            }
-            RuleAttr::FieldRule { name, params } => {
-                let inserts = build_params(&params);
+                    _ => Vec::new(),
+                };
                 let spec = next_ident("spec", spec_index);
                 let validate =
                     build_preflight(value_type, type_only, &preflight_target, &value, &spec);
+                let raw = literal_spec(crate_path, name, quote!(#(#inserts)*));
                 checks.preflight.push(quote! {
-                    let #spec = {
-                        let mut params = #crate_path::__private::RawParams::new();
-                        #(#inserts)*
-                        #crate_path::__private::Spec::with_params(#name, params)
-                    };
+                    let #spec = #raw;
                     #validate
                 });
                 checks.execute.push(quote! {{
@@ -176,6 +124,8 @@ pub(super) fn build_checks(
                         },
                     }
                 });
+                let raw =
+                    literal_spec(crate_path, "unique", quote!(#(params.positional(#names);)*));
                 checks.preflight.push(quote! {
                     let #projection = #crate_path::__private::Projection::new(
                         &(#value)[..],
@@ -186,14 +136,9 @@ pub(super) fn build_checks(
                             _ => None,
                         },
                     );
-                    let #spec = {
-                        let mut params = #crate_path::__private::RawParams::new();
-                        #(params.positional(#names);)*
-                        #crate_path::__private::Spec::with_params("unique", params)
-                    };
                     let #spec = validator.__validate_item_params(
                         #preflight_target,
-                        #spec,
+                        #raw,
                         context,
                         self,
                         &#projection,
@@ -256,6 +201,7 @@ pub(super) fn build_checks(
             }
             RuleAttr::Dive(dive) => match dive {
                 DiveAttr::Values(rules) => {
+                    let nested = rules.iter().any(|r| matches!(r, RuleAttr::Nested));
                     let item_type = collection_item(value_type).ok_or_else(|| {
                         syn::Error::new_spanned(
                             value_type,
@@ -277,8 +223,11 @@ pub(super) fn build_checks(
                     let GeneratedChecks { preflight, execute } = element_checks;
                     checks.preflight.extend(preflight);
 
-                    checks.execute.push(quote! {
-                        if !skip_rest {
+                    checks.execute.push(collection(
+                        crate_path,
+                        nested,
+                        &value,
+                        quote! {
                             let mut path = #crate_path::__private::Path::default();
                             for (index, item) in (#value).iter().enumerate() {
                                 let item_target = path.index(#target, index);
@@ -287,10 +236,14 @@ pub(super) fn build_checks(
                                     #(#execute)*
                                 }
                             }
-                        }
-                    });
+                        },
+                    ));
                 }
                 DiveAttr::Map { keys, values } => {
+                    let nested = keys
+                        .iter()
+                        .chain(&values)
+                        .any(|r| matches!(r, RuleAttr::Nested));
                     let key_type = map_key(value_type).ok_or_else(|| {
                         syn::Error::new_spanned(
                             value_type,
@@ -333,8 +286,11 @@ pub(super) fn build_checks(
                     checks.preflight.extend(key_preflight);
                     checks.preflight.extend(value_preflight);
 
-                    checks.execute.push(quote! {
-                        if !skip_rest {
+                    checks.execute.push(collection(
+                        crate_path,
+                        nested,
+                        &value,
+                        quote! {
                             let mut path = #crate_path::__private::Path::default();
                             for (key, value) in (#value).iter() {
                                 let entry_target = path.key(#target, key);
@@ -349,14 +305,49 @@ pub(super) fn build_checks(
                                     }
                                 }
                             }
-                        }
-                    });
+                        },
+                    ));
                 }
             },
         }
     }
 
     Ok(checks)
+}
+
+// A recursive collection needs indirection, but its elements run sequentially.
+// A single pinned loop can reuse the same future storage for every element.
+fn collection(
+    crate_path: &TokenStream,
+    nested: bool,
+    value: &TokenStream,
+    body: TokenStream,
+) -> TokenStream {
+    if nested {
+        quote! {
+            if !skip_rest && !(#value).is_empty() {
+                ::std::boxed::Box::pin(async {
+                    #body
+                    ::std::result::Result::<(), #crate_path::Error>::Ok(())
+                }).await?;
+            }
+        }
+    } else {
+        quote! { if !skip_rest { #body } }
+    }
+}
+
+// Only literal syntax is shared. Rule binding and parameter checks still
+// belong to the current validator and must run against the current value.
+fn literal_spec(crate_path: &TokenStream, name: &str, inserts: TokenStream) -> TokenStream {
+    quote! {{
+        static SPEC: ::std::sync::OnceLock<#crate_path::__private::Spec> = ::std::sync::OnceLock::new();
+        SPEC.get_or_init(|| {
+            let mut params = #crate_path::__private::RawParams::new();
+            #inserts
+            #crate_path::__private::Spec::with_params(#name, params)
+        })
+    }}
 }
 
 fn build_preflight(

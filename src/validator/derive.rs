@@ -24,7 +24,7 @@ impl Validator {
         &self,
         target: FieldTarget<'_>,
         value: &V,
-        spec: Spec,
+        spec: &'static Spec,
         context: &Context<'_>,
         access: &A,
     ) -> Result<Plan, Error>
@@ -44,7 +44,7 @@ impl Validator {
     pub async fn __validate_type_params<V, A>(
         &self,
         target: FieldTarget<'_>,
-        spec: Spec,
+        spec: &'static Spec,
         context: &Context<'_>,
         access: &A,
     ) -> Result<Plan, Error>
@@ -87,7 +87,7 @@ impl Validator {
     pub async fn __validate_item_params<A, I>(
         &self,
         target: FieldTarget<'_>,
-        spec: Spec,
+        spec: &'static Spec,
         context: &Context<'_>,
         access: &A,
         items: &I,
@@ -150,14 +150,18 @@ impl Validator {
     }
 
     #[doc(hidden)]
-    pub fn __validate_nested<'a, T: Validate + Selective>(
-        &'a self,
-        errors: &'a mut Vec<FieldError>,
-        target: FieldTarget<'a>,
-        value: &'a T,
-        context: &'a Context<'_>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send + 'a>> {
-        Box::pin(async move {
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "explicit Send breaks recursive derive inference cycles (E0391)"
+    )]
+    pub fn __validate_nested<T: Validate + Selective>(
+        &self,
+        errors: &mut Vec<FieldError>,
+        target: FieldTarget<'_>,
+        value: &T,
+        context: &Context<'_>,
+    ) -> impl std::future::Future<Output = Result<(), Error>> + Send {
+        async move {
             let child = context.child(target.field_name(), self.config.depth)?;
             match value.__validate_with_context(self, &child).await {
                 Ok(()) => {}
@@ -165,7 +169,7 @@ impl Validator {
                 Err(error) => return Err(error),
             }
             context.proceed(errors)
-        })
+        }
     }
 
     #[doc(hidden)]

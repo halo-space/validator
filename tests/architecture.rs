@@ -759,3 +759,37 @@ async fn cache_stats_report_hits_and_misses() {
     assert!(stats.compiled_misses >= 1);
     assert!(stats.compiled_hits >= 1);
 }
+
+#[tokio::test]
+async fn derived_specs_share_only_literals_between_validators() {
+    #[derive(Validate)]
+    struct Row {
+        #[validate(alias = "policy")]
+        name: String,
+    }
+    #[derive(Validate)]
+    struct Batch {
+        #[validate(dive(nested))]
+        rows: Vec<Row>,
+    }
+    let batch = Batch {
+        rows: vec![Row { name: "ok".into() }, Row { name: "a".into() }],
+    };
+    let strict = Validator::new().alias("policy", "min=2").unwrap();
+    let relaxed = Validator::from(Config::new().cache(0).alias("policy", "required").unwrap());
+    for _ in 0..2 {
+        let err = strict.validate(&batch).await.unwrap_err();
+        let errors = err.fields().unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].namespace().as_str(), "Batch.rows[1].name");
+        relaxed.validate(&batch).await.unwrap();
+    }
+    assert_eq!(
+        (strict.stats().spec_hits, strict.stats().spec_misses),
+        (3, 1)
+    );
+    assert_eq!(
+        (relaxed.stats().spec_hits, relaxed.stats().spec_misses),
+        (0, 4)
+    );
+}

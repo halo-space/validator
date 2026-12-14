@@ -12,6 +12,9 @@ pub struct Context<'a> {
     now: SystemTime,
     selection: Selection<'a>,
     prefix: String,
+    // Full validation only needs a path on depth failure. Borrow each
+    // segment from its suspended parent instead of copying it per row.
+    trail: Option<(&'a Context<'a>, &'a str)>,
     depth: usize,
     pub(crate) fail_fast: bool,
 }
@@ -22,6 +25,7 @@ impl Context<'_> {
             now: SystemTime::now(),
             selection: Selection::Full,
             prefix: String::new(),
+            trail: None,
             depth: 0,
             fail_fast: false,
         }
@@ -87,7 +91,7 @@ impl Context<'_> {
         self.selection.is_full()
     }
 
-    pub(crate) fn child(&self, field: &str, limit: usize) -> Result<Self, Error> {
+    pub(crate) fn child<'a>(&'a self, field: &'a str, limit: usize) -> Result<Context<'a>, Error> {
         if self.depth >= limit {
             return Err(Error::InvalidData {
                 reason: format!(
@@ -96,7 +100,8 @@ impl Context<'_> {
                 ),
             });
         }
-        Ok(Self {
+        Ok(Context {
+            trail: self.is_full().then_some((self, field)),
             depth: self.depth + 1,
             fail_fast: self.fail_fast,
             now: self.now,
@@ -114,14 +119,22 @@ impl Context<'_> {
         self.now
     }
 
-    fn path(&self, field: &str) -> String {
-        if self.prefix.is_empty() {
-            field.to_owned()
-        } else if field.starts_with('[') {
-            format!("{}{field}", self.prefix)
+    fn append_path(&self, field: &str, path: &mut String) {
+        if let Some((parent, segment)) = self.trail {
+            parent.append_path(segment, path);
         } else {
-            format!("{}.{field}", self.prefix)
+            path.push_str(&self.prefix);
         }
+        if !path.is_empty() && !field.starts_with('[') {
+            path.push('.');
+        }
+        path.push_str(field);
+    }
+
+    fn path(&self, field: &str) -> String {
+        let mut path = String::with_capacity(self.prefix.len() + field.len() + 1);
+        self.append_path(field, &mut path);
+        path
     }
 }
 

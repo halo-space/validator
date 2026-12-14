@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as JsonValue;
 
-use super::FieldDef;
+use super::{Depth, FieldDef, path::namespace};
 use crate::Error;
 use crate::core::{Expr, Spec, parse_expression};
 
@@ -10,7 +10,7 @@ pub(super) fn fields(
     parent: &str,
     value: &JsonValue,
     level: usize,
-    depth: &mut usize,
+    depth: &mut Depth,
 ) -> Result<BTreeMap<String, FieldDef>, Error> {
     let object = value
         .as_object()
@@ -21,7 +21,7 @@ pub(super) fn fields(
         .map(|(name, field)| {
             Ok((
                 name.clone(),
-                FieldDef::from_value(name, field, level, depth)?,
+                FieldDef::from_value(&namespace(parent, name), field, level, depth)?,
             ))
         })
         .collect()

@@ -72,7 +72,15 @@ empty so a later request can retry.
 
 Derive prepares each rule before execution. A direct `dive` reuses the
 prepared rules across all items, so two rules on 1,024 strings make two
-spec lookups. A nested struct prepares its own rules per instance.
+spec lookups. Each generated rule initializes its literal name and parameters
+once. Binding and parameter checks still use the current validator and
+instance. Validators with different configurations can validate the same type.
+
+Nested collections allocate one recursive future per loop and await each
+element in sequence. Schema arrays reuse one row of field storage. Rules
+such as `unique(id)` that borrow multiple rows keep all object fields in a
+single buffer, which subsequent row validation also uses.
+
 Numeric comparisons cache the parsed bounds by representation and keep
 the original text for error reports. Field namespaces are rendered on demand.
 

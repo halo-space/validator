@@ -47,8 +47,9 @@ impl Tree {
             return Ok(());
         };
 
-        let access = super::access::Object::new(&self.root, object);
-        validate_fields(context, errors, "", &self.root, &access).await
+        let mut rows = super::access::Rows::new(&self.root);
+        let access = rows.load(object);
+        validate_fields(context, errors, "", &access).await
     }
 }
 

@@ -40,8 +40,14 @@ pub struct Schema {
 #[derive(Debug)]
 struct Inner {
     id: String,
-    depth: usize,
+    depth: Depth,
     fields: BTreeMap<String, FieldDef>,
+}
+
+#[derive(Debug, Default)]
+struct Depth {
+    level: usize,
+    path: String,
 }
 
 impl PartialEq for Schema {
@@ -74,10 +80,10 @@ impl Schema {
     }
 
     pub(crate) fn compile(&self, registry: &Registry, limit: usize) -> Result<Tree, Error> {
-        if self.inner.depth > limit {
+        if self.inner.depth.level > limit {
             return Err(invalid(format!(
-                "schema depth {} exceeds depth limit {limit}",
-                self.inner.depth
+                "schema depth {} exceeds depth limit {limit} at '{}'",
+                self.inner.depth.level, self.inner.depth.path
             )));
         }
         Tree::compile(&self.inner.fields, registry)
@@ -88,7 +94,7 @@ impl Schema {
             .as_object()
             .ok_or_else(|| invalid("schema must be an object"))?;
         reject_unknown_keys(object, &["fields"], "schema")?;
-        let mut depth = 0;
+        let mut depth = Depth::default();
         let fields = object
             .get("fields")
             .and_then(JsonValue::as_object)
@@ -173,7 +179,7 @@ impl FieldDef {
         name: &str,
         value: &JsonValue,
         level: usize,
-        depth: &mut usize,
+        depth: &mut Depth,
     ) -> Result<Self, Error> {
         let object = value
             .as_object()
@@ -196,7 +202,10 @@ impl FieldDef {
                         crate::core::MAX_DEPTH
                     )));
                 }
-                *depth = (*depth).max(level + 1);
+                if level + 1 > depth.level {
+                    depth.level = level + 1;
+                    name.clone_into(&mut depth.path);
+                }
                 Fields::Declared(parse_fields(name, fields, level + 1, depth)?)
             }
             None => Fields::Absent,

@@ -164,6 +164,8 @@ struct User {
 
 根节点为第 0 层。每进入一个嵌套结构体或 Schema 子对象增加一层，集合中的对象也只增加一层。兄弟节点互不影响。`Config::depth(8)` 允许进入 8 层，默认值和硬上限均为 32，设置为 0 只允许根作用域。结构体校验遇到超限子节点返回 `Error::InvalidData`，缺失或未选中的子节点不占层数。Schema 会在编译时检查所有声明的子作用域，包括空的 `fields`，超限返回 `Error::InvalidSchema`。
 
+结构体深度错误会给出从根字段开始的完整路径，例如 `groups["east"].children[0].children[1]`。Schema 在读取数据前检查深度，报告声明路径，例如 `groups.children`，不包含运行时下标。
+
 ## 集合 Dive
 
 当规则需要应用到集合里的每个元素时，可以使用 `dive(...)`。

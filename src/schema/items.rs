@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use crate::Error;
 use crate::core::{ItemVisitor, Items as CoreItems, Value as CoreValue};
 
-use super::access::Object;
+use super::access::{Object, Rows};
 use super::compile::Scope;
 use super::invalid;
 
@@ -18,7 +18,7 @@ pub(super) struct Collection<'a> {
     values: &'a [JsonValue],
     scope: &'a Scope,
     // Only rules such as unique(field) need all objects simultaneously.
-    objects: OnceLock<Vec<Option<Object<'a>>>>,
+    objects: OnceLock<Rows<'a>>,
 }
 
 impl<'a> Collection<'a> {
@@ -30,8 +30,13 @@ impl<'a> Collection<'a> {
         }
     }
 
-    pub(super) fn cached(&self, index: usize) -> Option<&Object<'a>> {
-        self.objects.get()?.get(index)?.as_ref()
+    // Both passes consume one row per JSON object, skipping non-objects.
+    fn objects(&self) -> impl Iterator<Item = &'a serde_json::Map<String, JsonValue>> + '_ {
+        self.values.iter().filter_map(JsonValue::as_object)
+    }
+
+    pub(super) fn cached(&self) -> impl Iterator<Item = Object<'_>> {
+        self.objects.get().into_iter().flat_map(Rows::iter)
     }
 }
 
@@ -51,15 +56,13 @@ impl CoreItems for Collection<'_> {
         }
 
         let objects = self.objects.get_or_init(|| {
-            self.values
-                .iter()
-                .map(|value| value.as_object().map(|raw| Object::new(self.scope, raw)))
-                .collect()
+            let mut rows = Rows::new(self.scope);
+            for object in self.objects() {
+                rows.push(object);
+            }
+            rows
         });
-        for (value, access) in self.values.iter().zip(objects) {
-            let (Some(raw), Some(access)) = (value.as_object(), access) else {
-                continue;
-            };
+        for (raw, access) in self.objects().zip(objects.iter()) {
             let mut malformed = false;
             for field in fields {
                 if matches!(self.scope.projected(raw, field)?, Projected::Invalid) {
