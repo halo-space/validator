@@ -2,7 +2,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::core::Group;
+use crate::core::{Context, Group};
 use crate::{Error, Value};
 
 use super::Validator;
@@ -11,6 +11,7 @@ use super::Validator;
 /// Clones share the rules and remain valid after cache eviction or validator drop.
 pub struct Compiled<V> {
     group: Arc<Group>,
+    fail_fast: bool,
     input: PhantomData<fn(&V)>,
 }
 
@@ -18,6 +19,7 @@ impl<V> Clone for Compiled<V> {
     fn clone(&self) -> Self {
         Self {
             group: Arc::clone(&self.group),
+            fail_fast: self.fail_fast,
             input: PhantomData,
         }
     }
@@ -49,6 +51,7 @@ impl Validator {
         group.prepare::<V>()?;
         Ok(Compiled {
             group,
+            fail_fast: self.config.fail_fast,
             input: PhantomData,
         })
     }
@@ -57,6 +60,12 @@ impl Validator {
 impl<V: Value> Compiled<V> {
     /// Checks one input without parsing the expression or consulting the validator cache.
     pub async fn check(&self, value: &V) -> Result<(), Error> {
-        self.group.value(value, V::declared_kind().is_none()).await
+        self.group
+            .value(
+                value,
+                V::declared_kind().is_none(),
+                Context::new().fail_fast(self.fail_fast),
+            )
+            .await
     }
 }

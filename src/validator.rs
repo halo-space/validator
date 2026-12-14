@@ -41,7 +41,7 @@ pub mod __private {
     pub use crate::core::{
         Access, Context, FieldRef, Projection, RawParams, Resolve, Segment, Spec,
     };
-    pub use crate::target::FieldTarget;
+    pub use crate::target::{FieldTarget, Path};
     pub use crate::traits::Selective;
 }
 
@@ -50,6 +50,7 @@ pub struct Config {
     pub(crate) registry: Registry,
     cache: Limits,
     depth: usize,
+    fail_fast: bool,
 }
 
 /// A schema paired with its rule registry and cache settings by [Config::bind].
@@ -86,6 +87,7 @@ impl Config {
         Ok(Self {
             registry,
             depth: crate::core::MAX_DEPTH,
+            fail_fast: false,
             cache: Limits {
                 expression: CAPACITY,
                 compiled: CAPACITY,
@@ -121,6 +123,14 @@ impl Config {
             config: self,
             schema,
         }
+    }
+
+    /// Stops after the first field failure when enabled. Defaults to false.
+    /// Alternative rules keep trying until one succeeds or all fail.
+    /// A running custom callback finishes before validation can stop.
+    pub fn fail_fast(mut self, enabled: bool) -> Self {
+        self.fail_fast = enabled;
+        self
     }
 
     /// Limits nested validation to this many child scopes per branch.
@@ -311,7 +321,14 @@ impl Validator {
 
     /// Validates a value through its [`Validate`] implementation.
     pub async fn validate<T: Validate>(&self, value: &T) -> Result<(), Error> {
-        value.validate(self).await
+        let mut result = value.validate(self).await;
+        // Handwritten implementations can return a batch of failures.
+        if self.config.fail_fast
+            && let Err(Error::Failed(errors)) = &mut result
+        {
+            errors.truncate(1);
+        }
+        result
     }
 
     /// Validates only the selected relative Rust field paths.
@@ -340,9 +357,9 @@ impl Validator {
         S: AsRef<str>,
     {
         let fields = Fields::new(fields);
-        let context = Context::partial(&fields);
+        let context = Context::partial(&fields).fail_fast(self.config.fail_fast);
         let result = value.__validate_with_context(self, &context).await;
-        fields.finish(result)
+        fields.finish(result, self.config.fail_fast)
     }
 
     /// Validates every field except the selected relative Rust field paths.
@@ -353,9 +370,9 @@ impl Validator {
         S: AsRef<str>,
     {
         let fields = Fields::new(fields);
-        let context = Context::except(&fields);
+        let context = Context::except(&fields).fail_fast(self.config.fail_fast);
         let result = value.__validate_with_context(self, &context).await;
-        fields.finish(result)
+        fields.finish(result, self.config.fail_fast)
     }
 
     /// Validates fields for which the relative Namespace predicate returns true.
@@ -364,7 +381,7 @@ impl Validator {
         T: Validate + Selective,
         F: Fn(&Namespace) -> bool + Send + Sync,
     {
-        let context = Context::filter(&filter);
+        let context = Context::filter(&filter).fail_fast(self.config.fail_fast);
         value.__validate_with_context(self, &context).await
     }
 
@@ -389,7 +406,9 @@ impl Validator {
         value: &V,
         rules: impl AsRef<str> + Send,
     ) -> Result<(), Error> {
-        self.group(rules.as_ref())?.value(value, true).await
+        self.group(rules.as_ref())?
+            .value(value, true, self.__context())
+            .await
     }
 
     /// Compiles the bound schema and checks rule parameters without validating data.
@@ -420,7 +439,7 @@ impl Validator {
 
     async fn validate_data(&self, tree: &Tree, value: &serde_json::Value) -> Result<(), Error> {
         let mut errors = Vec::new();
-        let context = Context::new();
+        let context = self.__context();
         tree.validate(&context, &mut errors, value).await?;
 
         if errors.is_empty() {

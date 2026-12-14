@@ -1,72 +1,71 @@
-use std::borrow::Cow;
-use std::fmt;
+use std::fmt::{self, Write as _};
+use std::io::Write as _;
 
 use crate::core::FieldErrorParts;
 use crate::{Error, FieldError, Kind, Namespace, Params};
 
-#[derive(Clone)]
+// Generated fields and schema fields use the same name for both namespaces.
+// Only the public Field::new constructor can supply distinct names.
+#[derive(Clone, Copy)]
 #[doc(hidden)]
 pub struct FieldTarget<'a> {
-    pub(crate) type_name: Cow<'a, str>,
-    pub(crate) field_name: Cow<'a, str>,
-    pub(crate) struct_field_name: Cow<'a, str>,
+    pub(crate) type_name: &'a str,
+    pub(crate) field_name: &'a str,
 }
 
 impl<'a> FieldTarget<'a> {
-    pub fn new(type_name: &'a str, field_name: &'a str, struct_field_name: &'a str) -> Self {
+    pub fn new(type_name: &'a str, field_name: &'a str) -> Self {
         Self {
-            type_name: Cow::Borrowed(type_name),
-            field_name: Cow::Borrowed(field_name),
-            struct_field_name: Cow::Borrowed(struct_field_name),
+            type_name,
+            field_name,
         }
     }
 
-    pub fn borrowed(&self) -> FieldTarget<'_> {
-        FieldTarget::new(&self.type_name, &self.field_name, &self.struct_field_name)
-    }
-
-    pub fn index(&self, index: usize) -> Self {
-        Self {
-            type_name: self.type_name.clone(),
-            field_name: Cow::Owned(format!("{}[{index}]", self.field_name)),
-            struct_field_name: Cow::Owned(format!("{}[{index}]", self.struct_field_name)),
-        }
-    }
-
-    pub fn key<K: fmt::Display>(&self, key: K) -> Self {
-        let key = serde_json::to_string(&key.to_string())
-            .expect("serializing a map key string must not fail");
-        Self {
-            type_name: self.type_name.clone(),
-            field_name: Cow::Owned(format!("{}[{key}]", self.field_name)),
-            struct_field_name: Cow::Owned(format!("{}[{key}]", self.struct_field_name)),
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn struct_field_name(&self) -> &str {
-        self.struct_field_name.as_ref()
+    pub fn field_name(&self) -> &str {
+        self.field_name
     }
 
     pub(crate) fn value() -> Self {
-        Self {
-            type_name: Cow::Borrowed(""),
-            field_name: Cow::Borrowed("$value"),
-            struct_field_name: Cow::Borrowed("$value"),
-        }
+        Self::new("", "$value")
+    }
+}
+
+/// Scratch space owned by one generated collection loop. Each borrowed
+/// target expires before the next iteration can overwrite the path.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Path {
+    bytes: Vec<u8>,
+    key: String,
+}
+
+impl Path {
+    pub fn index<'a>(&'a mut self, parent: FieldTarget<'a>, index: usize) -> FieldTarget<'a> {
+        self.bytes.clear();
+        write!(&mut self.bytes, "{}[{index}]", parent.field_name).expect("writing to a Vec");
+        self.target(parent.type_name)
     }
 
-    pub(crate) fn schema(field_name: impl Into<String>) -> Self {
-        let field_name = field_name.into();
-        Self {
-            type_name: Cow::Borrowed(""),
-            struct_field_name: Cow::Owned(field_name.clone()),
-            field_name: Cow::Owned(field_name),
-        }
+    pub fn key<'a>(
+        &'a mut self,
+        parent: FieldTarget<'a>,
+        key: impl fmt::Display,
+    ) -> FieldTarget<'a> {
+        self.key.clear();
+        write!(&mut self.key, "{key}").expect("formatting a map key");
+        self.bytes.clear();
+        self.bytes.extend_from_slice(parent.field_name.as_bytes());
+        self.bytes.push(b'[');
+        serde_json::to_writer(&mut self.bytes, &self.key).expect("serializing a map key string");
+        self.bytes.push(b']');
+        self.target(parent.type_name)
     }
 
-    pub(crate) fn schema_field(parent: &'a str, field_name: &'a str) -> Self {
-        Self::new(parent, field_name, field_name)
+    fn target<'a>(&'a self, type_name: &'a str) -> FieldTarget<'a> {
+        FieldTarget::new(
+            type_name,
+            std::str::from_utf8(&self.bytes).expect("path contains only UTF-8"),
+        )
     }
 }
 
@@ -77,14 +76,13 @@ pub(crate) fn field_error(
     reason: &str,
     params: Params,
 ) -> FieldError {
-    let namespace = namespace_for(&target.type_name, &target.field_name);
-    let struct_namespace = namespace_for(&target.type_name, &target.struct_field_name);
+    let namespace = Namespace::new(namespace_for(target.type_name, target.field_name));
 
     FieldError::new(FieldErrorParts {
-        namespace: Namespace::new(namespace),
-        struct_namespace: Namespace::new(struct_namespace),
-        field: target.field_name.into_owned(),
-        struct_field: target.struct_field_name.into_owned(),
+        struct_namespace: namespace.clone(),
+        namespace,
+        field: target.field_name.to_owned(),
+        struct_field: target.field_name.to_owned(),
         kind,
         code: reason.to_owned(),
         rule: rule.to_owned(),
@@ -99,11 +97,10 @@ pub(crate) fn push_nested_errors(
     nested: Error,
 ) {
     if let Some(fields) = nested.into_fields() {
-        let parent = namespace_for(&target.type_name, &target.field_name);
-        let struct_parent = namespace_for(&target.type_name, &target.struct_field_name);
+        let parent = namespace_for(target.type_name, target.field_name);
         errors.extend(fields.into_iter().map(|error| {
             let path = nested_namespace(&parent, error.namespace().as_str());
-            let struct_path = nested_namespace(&struct_parent, error.struct_namespace().as_str());
+            let struct_path = nested_namespace(&parent, error.struct_namespace().as_str());
             error.rebase(Namespace::new(path), Namespace::new(struct_path))
         }));
     }

@@ -10,9 +10,13 @@ impl Group {
         self.declared_params::<V>(&target, None, &Context::new(), Scope::default())
     }
 
-    pub(crate) async fn value<V: Value>(&self, value: &V, preflight: bool) -> Result<(), Error> {
+    pub(crate) async fn value<V: Value>(
+        &self,
+        value: &V,
+        preflight: bool,
+        context: Context<'_>,
+    ) -> Result<(), Error> {
         let target = FieldMeta::new(FieldTarget::value());
-        let context = Context::new();
         if preflight {
             self.declared_params::<V>(&target, Some(value), &context, Scope::default())?;
         }
@@ -42,18 +46,21 @@ impl Group {
         access: &A,
     ) -> Result<Flow, Error> {
         let target = FieldMeta::new(target);
-        self.run(
-            errors,
-            &target,
-            value,
-            context,
-            None,
-            Scope {
-                access: Some(access),
-                items: None,
-            },
-        )
-        .await
+        let flow = self
+            .run(
+                errors,
+                &target,
+                value,
+                context,
+                None,
+                Scope {
+                    access: Some(access),
+                    items: None,
+                },
+            )
+            .await?;
+        context.proceed(errors)?;
+        Ok(flow)
     }
 
     pub(crate) async fn execute_spec_with_items<V: Value, A: Access, I: Items>(
@@ -66,18 +73,21 @@ impl Group {
         items: &I,
     ) -> Result<Flow, Error> {
         let target = FieldMeta::new(target);
-        self.run(
-            errors,
-            &target,
-            value,
-            context,
-            None,
-            Scope {
-                access: Some(access),
-                items: Some(items),
-            },
-        )
-        .await
+        let flow = self
+            .run(
+                errors,
+                &target,
+                value,
+                context,
+                None,
+                Scope {
+                    access: Some(access),
+                    items: Some(items),
+                },
+            )
+            .await?;
+        context.proceed(errors)?;
+        Ok(flow)
     }
 
     pub(crate) async fn execute_with_fields<V: Value, A: Access>(
@@ -149,7 +159,7 @@ impl Group {
                     if !passes {
                         let rule = exec.display_rule.unwrap_or(reason);
                         errors.push(field_error(
-                            target.target.clone(),
+                            target.target,
                             value.kind(),
                             rule,
                             reason,
@@ -157,6 +167,11 @@ impl Group {
                         ));
                     }
                 }
+            }
+            // Alias alternatives have a private error buffer. Stop the current
+            // group here and let the caller decide whether the failure counts.
+            if context.fail_fast && !errors.is_empty() {
+                return Ok(Flow::Stop);
             }
         }
 
@@ -187,7 +202,7 @@ impl Group {
                     .await?
                 {
                     errors.push(field_error(
-                        target.target.clone(),
+                        target.target,
                         value.kind(),
                         exec.display_rule.unwrap_or(name),
                         name,

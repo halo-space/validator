@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "halo-validator"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 description = "Rust 2024 validation library with derive macros, schema validation, and i18n messages."
 license = "MIT OR Apache-2.0"
@@ -29,7 +29,7 @@ serde-saphyr = { version = "3.0.0-rc.1" }
 thiserror = "2"
 unicode-ident = "1"
 url = { version = "2", optional = true }
-validator-derive = { package = "halo-validator-derive", version = "=0.5.2", path = "derive" }
+validator-derive = { package = "halo-validator-derive", version = "=0.5.3", path = "derive" }
 
 [lib]
 name = "halo"

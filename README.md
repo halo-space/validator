@@ -60,6 +60,9 @@ reuse typed expressions with `compile::<T>()` and warm a bound schema with
 `prepare()`. Version 0.5.2 limits nested child scopes to 32 by default.
 Use `Config::depth` to lower the limit.
 
+Use `Config::default().fail_fast(true)` to [stop at the first error](docs/guide.md#stopping-at-the-first-error).
+The default still collects all field errors.
+
 ## Migrating from 0.4
 
 - Replace crate-root type imports and `halo::prelude::*` with `use halo::validator::prelude::*;`.

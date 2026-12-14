@@ -32,6 +32,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Stopping at the first error
+
+Validation collects all field errors by default. With `fail_fast(true)`,
+the first confirmed failure skips later rules, items, fields and callbacks.
+The setting applies to direct and compiled values, derived structs and schemas.
+Use `Validator::with_schema(config.bind(schema))` to keep it when binding a schema.
+
+```rust
+use halo::validator::prelude::*;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let validator = Validator::from(Config::default().fail_fast(true));
+    let title = validator.compile::<String>("required,length(min=3)")?;
+    let error = title.check(&String::new()).await.unwrap_err();
+    let fields = error.fields().unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].rule(), "required");
+    Ok(())
+}
+```
+
+- In `a|b`, failure of `a` still allows `b` to succeed. The current field
+  checks its parameters before execution. Schema preflight covers the entire tree.
+- Struct fields follow declaration order. Schema siblings follow sorted field
+  names. Collections follow iterator order, so the first failure can vary for a `HashMap`.
+- Early return from `partial` or `except` leaves remaining selectors unchecked.
+  A completed traversal still reports unknown paths.
+- A running callback finishes. Struct-level checks keep the first error that
+  matches the selection. Handwritten `Validate` implementations control their
+  own internal execution.
+
 ## Selective Validation
 
 Derived models can validate only part of a value without duplicating their

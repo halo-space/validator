@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.2" }
+halo = { package = "halo-validator", version = "=0.5.3" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -189,6 +189,30 @@ match Validator::new().validate(&user).await {
 `FieldError` 提供以下信息：namespace、字段名、字段类型、规则名、底层失败原因和参数。
 
 配置类错误包括未知规则、非法参数、Schema 错误、递归 Alias 和缺少字段上下文。
+
+### 首个错误即返回
+
+默认收集全部字段错误。开启 `fail_fast(true)` 后，首个确定失败的规则会终止本次校验，跳过后续规则、集合元素、字段和结构体回调。单值、预编译规则、派生结构体和 Schema 都遵循该配置。绑定 Schema 时请用 `Validator::with_schema(config.bind(schema))`。
+
+```rust
+use halo::validator::prelude::*;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let validator = Validator::from(Config::default().fail_fast(true));
+    let title = validator.compile::<String>("required,length(min=3)")?;
+    let error = title.check(&String::new()).await.unwrap_err();
+    let fields = error.fields().unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].rule(), "required");
+    Ok(())
+}
+```
+
+- `a|b` 会在 `a` 失败后继续尝试 `b`。当前字段的参数预检仍会先执行。Schema 在读取数据前检查整棵规则树。
+- 结构体按声明顺序访问，Schema 同层字段按名称排序，集合按迭代顺序访问。`HashMap` 的首个错误可能随迭代顺序改变。
+- `partial` 和 `except` 提前返回时不检查剩余选择路径。完整遍历仍会报告未知路径。
+- 已经开始的自定义回调会运行到结束。结构体回调上报多个错误时，先按选择范围过滤，再保留第一个匹配的错误。手写 `Validate` 实现内部的提前退出由实现者控制。
 
 ## 8. Schema 校验
 

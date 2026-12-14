@@ -16,6 +16,9 @@ values.
 logging adapters. `rule()` remains the display rule name, including an outer
 Alias when present.
 
+With `fail_fast(true)`, `Error::Failed` contains the first selected failure.
+Later struct fields skip preflight. See [stopping at the first error](guide.md#stopping-at-the-first-error).
+
 | Variant | Meaning |
 | --- | --- |
 | `Failed` | One or more fields failed validation. |

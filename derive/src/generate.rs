@@ -42,7 +42,8 @@ pub(super) fn build_checks(
                                     &mut errors,
                                     #target,
                                     #value,
-                                );
+                                    context,
+                                )?;
                             }
                         });
                     }
@@ -265,8 +266,8 @@ pub(super) fn build_checks(
                         rules,
                         Target {
                             value: quote!(item),
-                            execute: quote!(item_target.borrowed()),
-                            preflight: quote!((#preflight_target).index(0)),
+                            execute: quote!(item_target),
+                            preflight: quote!(#crate_path::__private::Path::default().index(#preflight_target, 0)),
                             ty: item_type,
                             type_only: true,
                         },
@@ -278,9 +279,10 @@ pub(super) fn build_checks(
 
                     checks.execute.push(quote! {
                         if !skip_rest {
+                            let mut path = #crate_path::__private::Path::default();
                             for (index, item) in (#value).iter().enumerate() {
-                                let item_target = #target.index(index);
-                                if context.includes(item_target.struct_field_name()) {
+                                let item_target = path.index(#target, index);
+                                if context.includes(item_target.field_name()) {
                                     let mut skip_rest = false;
                                     #(#execute)*
                                 }
@@ -300,8 +302,8 @@ pub(super) fn build_checks(
                         keys,
                         Target {
                             value: quote!(key),
-                            execute: quote!(entry_target.borrowed()),
-                            preflight: quote!((#preflight_target).clone()),
+                            execute: quote!(entry_target),
+                            preflight: quote!(#preflight_target),
                             ty: key_type,
                             type_only: true,
                         },
@@ -312,8 +314,8 @@ pub(super) fn build_checks(
                         values,
                         Target {
                             value: quote!(value),
-                            execute: quote!(entry_target.borrowed()),
-                            preflight: quote!((#preflight_target).clone()),
+                            execute: quote!(entry_target),
+                            preflight: quote!(#preflight_target),
                             ty: value_type,
                             type_only: true,
                         },
@@ -333,9 +335,10 @@ pub(super) fn build_checks(
 
                     checks.execute.push(quote! {
                         if !skip_rest {
+                            let mut path = #crate_path::__private::Path::default();
                             for (key, value) in (#value).iter() {
-                                let entry_target = #target.key(key);
-                                if context.includes(entry_target.struct_field_name()) {
+                                let entry_target = path.key(#target, key);
+                                if context.includes(entry_target.field_name()) {
                                     {
                                         let mut skip_rest = false;
                                         #(#key_execute)*

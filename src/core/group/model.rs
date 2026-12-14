@@ -12,7 +12,6 @@ pub(super) struct Execution<'a, 'b, 'c> {
 pub(crate) struct FieldMeta<'a> {
     pub(crate) target: FieldTarget<'a>,
     pub(crate) namespace: OnceLock<Namespace>,
-    pub(crate) struct_namespace: OnceLock<Namespace>,
 }
 
 impl<'a> FieldMeta<'a> {
@@ -20,7 +19,6 @@ impl<'a> FieldMeta<'a> {
         Self {
             target,
             namespace: OnceLock::new(),
-            struct_namespace: OnceLock::new(),
         }
     }
 }

@@ -105,3 +105,11 @@ These are intentional limits in the current API surface:
   locale and response format.
 - Rust runtime reflection is not required from users. Field access is generated
   by `#[derive(Validate)]` and kept behind the public validation DSL.
+
+## Collection paths
+
+Each generated collection loop owns a reusable path buffer. Map keys are
+JSON-escaped. Checks borrow the current path across await points, and
+errors own their final names. Schema arrays reuse a path prefix while
+iterating. Buffers are local to each traversal, so concurrent calls share
+no mutable path state.

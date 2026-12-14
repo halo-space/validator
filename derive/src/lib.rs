@@ -105,7 +105,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
                     &mut errors,
                     error_start,
                     context,
-                );
+                )?;
             }
         }
     });
@@ -144,7 +144,6 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         let target = quote! {
             #crate_path::__private::FieldTarget::new(
                 #type_name,
-                #field_name,
                 #field_name,
             )
         };
@@ -215,7 +214,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
                 &self,
                 validator: &#crate_path::Validator,
             ) -> std::result::Result<(), #crate_path::Error> {
-                let context = #crate_path::__private::Context::new();
+                let context = validator.__context();
                 <Self as #crate_path::__private::Selective>::__validate_with_context(
                     self,
                     validator,

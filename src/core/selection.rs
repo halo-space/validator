@@ -28,9 +28,9 @@ impl Fields {
         }
     }
 
-    // A configuration error can abort traversal before valid paths are visited.
-    pub(crate) fn finish(&self, result: Result<(), Error>) -> Result<(), Error> {
-        if matches!(result, Ok(()) | Err(Error::Failed(_))) {
+    // Configuration errors and early field failures may leave valid paths unvisited.
+    pub(crate) fn finish(&self, result: Result<(), Error>, fail_fast: bool) -> Result<(), Error> {
+        if result.is_ok() || (!fail_fast && matches!(result, Err(Error::Failed(_)))) {
             self.verify()?;
         }
         result

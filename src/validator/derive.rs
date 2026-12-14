@@ -15,6 +15,11 @@ pub struct Plan {
 
 impl Validator {
     #[doc(hidden)]
+    pub fn __context(&self) -> Context<'static> {
+        Context::new().fail_fast(self.config.fail_fast)
+    }
+
+    #[doc(hidden)]
     pub async fn __validate_params<V, A>(
         &self,
         target: FieldTarget<'_>,
@@ -70,8 +75,7 @@ impl Validator {
         A: Access,
     {
         if plan.dynamic {
-            plan.group
-                .validate_spec(target.borrowed(), value, context, access)?;
+            plan.group.validate_spec(target, value, context, access)?;
         }
         plan.group
             .execute_spec(errors, target, value, context, access)
@@ -131,7 +135,8 @@ impl Validator {
         errors: &mut Vec<FieldError>,
         target: FieldTarget<'_>,
         value: &Option<T>,
-    ) {
+        context: &Context<'_>,
+    ) -> Result<(), Error> {
         if value.is_none() {
             errors.push(field_error(
                 target,
@@ -141,6 +146,7 @@ impl Validator {
                 Params::new(),
             ));
         }
+        context.proceed(errors)
     }
 
     #[doc(hidden)]
@@ -152,13 +158,13 @@ impl Validator {
         context: &'a Context<'_>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send + 'a>> {
         Box::pin(async move {
-            let child = context.child(target.struct_field_name(), self.config.depth)?;
+            let child = context.child(target.field_name(), self.config.depth)?;
             match value.__validate_with_context(self, &child).await {
                 Ok(()) => {}
                 Err(nested) if nested.is_failed() => push_nested_errors(errors, target, nested),
                 Err(error) => return Err(error),
             }
-            Ok(())
+            context.proceed(errors)
         })
     }
 
@@ -174,7 +180,7 @@ impl Validator {
             self.__validate_nested(errors, target, value, context)
                 .await?;
         } else {
-            context.missing::<T>(target.struct_field_name());
+            context.missing::<T>(target.field_name());
         }
         Ok(())
     }
@@ -195,9 +201,9 @@ impl Validator {
         errors: &mut Vec<FieldError>,
         start: usize,
         context: &Context<'_>,
-    ) {
+    ) -> Result<(), Error> {
         if context.is_full() || start == errors.len() {
-            return;
+            return context.proceed(errors);
         }
 
         let mut index = 0;
@@ -206,5 +212,6 @@ impl Validator {
             index += 1;
             selected
         });
+        context.proceed(errors)
     }
 }

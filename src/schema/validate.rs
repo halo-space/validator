@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -22,7 +23,7 @@ pub(super) fn validate_fields<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
     Box::pin(async move {
         for (name, field) in &scope.fields {
-            let target = FieldTarget::schema_field(parent, name);
+            let target = FieldTarget::new(parent, name);
             let value = access
                 .get(name)
                 .expect("Schema access contains every declared field");
@@ -49,6 +50,7 @@ pub(super) fn validate_fields<'a>(
                     TYPE_FAILURE,
                     params,
                 ));
+                context.proceed(errors)?;
                 continue;
             }
 
@@ -60,7 +62,7 @@ pub(super) fn validate_fields<'a>(
                     Fields::Absent => {
                         field
                             .group
-                            .execute_with_fields(errors, target.clone(), value, context, access)
+                            .execute_with_fields(errors, target, value, context, access)
                             .await?;
                     }
                     Fields::Declared(children) => {
@@ -68,12 +70,7 @@ pub(super) fn validate_fields<'a>(
                         field
                             .group
                             .execute_with_fields_and_items(
-                                errors,
-                                target.clone(),
-                                value,
-                                context,
-                                access,
-                                &items,
+                                errors, target, value, context, access, &items,
                             )
                             .await?;
                         validate_array_fields(
@@ -85,7 +82,7 @@ pub(super) fn validate_fields<'a>(
             } else {
                 field
                     .group
-                    .execute_with_fields(errors, target.clone(), value, context, access)
+                    .execute_with_fields(errors, target, value, context, access)
                     .await?;
 
                 if let Fields::Declared(children) = &field.children
@@ -117,7 +114,7 @@ pub(super) fn preflight_fields(
     let access = Object::new(scope, &object);
 
     for (name, field) in &scope.fields {
-        let target = FieldTarget::schema_field(parent, name);
+        let target = FieldTarget::new(parent, name);
         let value = access
             .get(name)
             .expect("Schema access contains every declared field");
@@ -143,18 +140,22 @@ fn validate_array_fields<'a>(
     items: &'a Collection<'a>,
 ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
     Box::pin(async move {
-        let array = namespace(parent, name);
+        let mut path = namespace(parent, name);
+        let base = path.len();
         for (index, value) in values.iter().enumerate() {
+            path.truncate(base);
+            write!(&mut path, "[{index}]").expect("writing to a String");
             let Some(object) = value.as_object() else {
                 let mut params = Params::new();
                 params.insert("expected", "object");
                 errors.push(field_error(
-                    FieldTarget::schema(format!("{array}[{index}]")),
+                    FieldTarget::new("", &path),
                     value.kind(),
                     TYPE_FAILURE,
                     TYPE_FAILURE,
                     params,
                 ));
+                context.proceed(errors)?;
                 continue;
             };
 
@@ -166,7 +167,7 @@ fn validate_array_fields<'a>(
                     &local
                 }
             };
-            validate_fields(context, errors, &format!("{array}[{index}]"), scope, access).await?;
+            validate_fields(context, errors, &path, scope, access).await?;
         }
 
         Ok(())

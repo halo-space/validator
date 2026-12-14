@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use super::{Error, Fields, Namespace, Selection};
+use super::{Error, FieldError, Fields, Namespace, Selection};
 
 pub(crate) const MAX_DEPTH: usize = 32;
 
@@ -13,6 +13,7 @@ pub struct Context<'a> {
     selection: Selection<'a>,
     prefix: String,
     depth: usize,
+    pub(crate) fail_fast: bool,
 }
 
 impl Context<'_> {
@@ -22,39 +23,52 @@ impl Context<'_> {
             selection: Selection::Full,
             prefix: String::new(),
             depth: 0,
+            fail_fast: false,
         }
     }
 
     pub(crate) fn partial(fields: &Fields) -> Context<'_> {
         Context {
-            now: SystemTime::now(),
             selection: Selection::Partial(fields),
-            prefix: String::new(),
-            depth: 0,
+            ..Context::new()
         }
     }
 
     pub(crate) fn except(fields: &Fields) -> Context<'_> {
         Context {
-            now: SystemTime::now(),
             selection: Selection::Except(fields),
-            prefix: String::new(),
-            depth: 0,
+            ..Context::new()
         }
     }
 
     pub fn filter(filter: &(dyn Fn(&Namespace) -> bool + Sync)) -> Context<'_> {
         Context {
-            now: SystemTime::now(),
             selection: Selection::Filter(filter),
-            prefix: String::new(),
-            depth: 0,
+            ..Context::new()
         }
+    }
+
+    pub(crate) fn fail_fast(mut self, enabled: bool) -> Self {
+        self.fail_fast = enabled;
+        self
+    }
+
+    // Only call at a committed failure boundary. A failed alternative may
+    // still be rescued by another branch.
+    pub(crate) fn proceed(&self, errors: &mut Vec<FieldError>) -> Result<(), Error> {
+        if self.fail_fast && !errors.is_empty() {
+            errors.truncate(1);
+            return Err(Error::failed(std::mem::take(errors)));
+        }
+        Ok(())
     }
 
     pub fn includes(&self, field: &str) -> bool {
         if self.selection.is_full() {
             return true;
+        }
+        if self.prefix.is_empty() {
+            return self.selection.includes(field);
         }
         self.selection.includes(&self.path(field))
     }
@@ -84,6 +98,7 @@ impl Context<'_> {
         }
         Ok(Self {
             depth: self.depth + 1,
+            fail_fast: self.fail_fast,
             now: self.now,
             selection: self.selection,
             prefix: match self.selection {

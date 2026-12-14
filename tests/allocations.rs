@@ -38,6 +38,12 @@ struct Table {
     rows: Vec<Row>,
 }
 
+#[derive(Validate)]
+struct Labels {
+    #[validate(dive(keys(required), values(required)))]
+    entries: std::collections::BTreeMap<String, String>,
+}
+
 // Isolate the counter in a single-test binary and count only warm execution.
 // Budgets leave headroom for platform and standard-library differences.
 #[tokio::test(flavor = "current_thread")]
@@ -53,7 +59,18 @@ async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     v.validate(&batch).await.unwrap();
     let dive = ALLOC.load(Relaxed);
     assert_eq!((v.stats().spec_hits, v.stats().spec_misses), (2, 2));
-    assert!(dive < 4 * N, "dive allocated {dive} times");
+    assert!(dive < 64, "dive allocated {dive} times");
+
+    let labels = Labels {
+        entries: (0..N)
+            .map(|i| (format!("line\n{i}"), "hello".into()))
+            .collect(),
+    };
+    v.validate(&labels).await.unwrap();
+    ALLOC.store(0, Relaxed);
+    v.validate(&labels).await.unwrap();
+    let map = ALLOC.load(Relaxed);
+    assert!(map < 64, "map allocated {map} times");
 
     let table = Table {
         rows: (0..N)
@@ -66,7 +83,7 @@ async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     ALLOC.store(0, Relaxed);
     v.validate(&table).await.unwrap();
     let nested = ALLOC.load(Relaxed);
-    assert!(nested < 14 * N, "nested allocated {nested} times");
+    assert!(nested < 8 * N, "nested allocated {nested} times");
 
     let schema = Schema::from_yaml(
         r#"
@@ -84,5 +101,5 @@ fields:
     ALLOC.store(0, Relaxed);
     bound.check_map(&data).await.unwrap();
     let schema = ALLOC.load(Relaxed);
-    assert!(schema < 7 * N, "schema allocated {schema} times");
+    assert!(schema < 3 * N, "schema allocated {schema} times");
 }

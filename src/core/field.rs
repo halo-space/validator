@@ -57,8 +57,8 @@ impl<'a> Field<'a> {
     ) -> Self {
         Self {
             paths: Paths::Deferred(parts.meta),
-            field: &parts.meta.target.field_name,
-            struct_field: &parts.meta.target.struct_field_name,
+            field: parts.meta.target.field_name,
+            struct_field: parts.meta.target.field_name,
             params: parts.params,
             value: parts.value,
             access,
@@ -73,7 +73,7 @@ impl<'a> Field<'a> {
             Paths::Given(path, _) => path,
             Paths::Deferred(meta) => meta
                 .namespace
-                .get_or_init(|| Namespace::new(namespace_for(&meta.target.type_name, self.field))),
+                .get_or_init(|| Namespace::new(namespace_for(meta.target.type_name, self.field))),
         }
     }
 
@@ -81,9 +81,7 @@ impl<'a> Field<'a> {
     pub fn struct_namespace(&self) -> &Namespace {
         match self.paths {
             Paths::Given(_, path) => path,
-            Paths::Deferred(meta) => meta.struct_namespace.get_or_init(|| {
-                Namespace::new(namespace_for(&meta.target.type_name, self.struct_field))
-            }),
+            Paths::Deferred(_) => self.namespace(),
         }
     }
 
