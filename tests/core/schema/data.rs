@@ -88,6 +88,7 @@ fields:
         .unwrap();
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_null_required_field_reports_required_only() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(
@@ -113,6 +114,7 @@ fields:
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_type_mismatch_skips_rule_group_and_nested_fields()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -151,6 +153,7 @@ struct SerdeUser {
     email: String,
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn check_serde_validates_serializable_struct() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(
@@ -240,11 +243,13 @@ fields:
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[derive(Serialize)]
 struct SerdeProfile {
     email: String,
 }
 
+#[cfg(feature = "format")]
 #[derive(Serialize)]
 struct FlattenedUser {
     name: String,
@@ -252,6 +257,7 @@ struct FlattenedUser {
     profile: SerdeProfile,
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn check_serde_validates_flattened_fields() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(
@@ -367,8 +373,9 @@ fields:
     assert!(matches!(error, Error::UnknownRule { name } if name == "missing_rule"));
 }
 
+#[cfg(feature = "network")]
 #[tokio::test]
-async fn direct_value_uses_new_common_rules() {
+async fn direct_value_uses_network_rules() {
     Validator::new()
         .value(&"https://example.com", "required,http,https").await
         .unwrap();
@@ -398,10 +405,19 @@ async fn direct_value_uses_new_common_rules() {
     Validator::new()
         .value(&"01bx5zzkbkactav9wevgemmvrz", "ulid").await
         .unwrap();
+}
+
+#[cfg(feature = "format")]
+#[tokio::test]
+async fn direct_value_uses_format_rules() {
     Validator::new().value(&r#"{"ok":true}"#, "json").await.unwrap();
     Validator::new()
         .value(&"2026-07-08T12:30:00+08:00", "datetime").await
         .unwrap();
+}
+
+#[tokio::test]
+async fn direct_value_uses_new_common_rules() {
     Validator::new()
         .value(&42_u32, "eq(value=42),ne(value=0)").await
         .unwrap();
@@ -433,6 +449,7 @@ async fn direct_value_reports_new_string_choice_rules() {
     assert_eq!(param_list(&fields[1], "values"), vec!["root", "admin"]);
 }
 
+#[cfg(all(feature = "format", feature = "network"))]
 #[tokio::test]
 async fn schema_uses_new_common_rules() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(

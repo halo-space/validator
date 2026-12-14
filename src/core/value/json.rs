@@ -31,7 +31,7 @@ impl Value for JsonValue {
     fn required(&self) -> bool {
         match self {
             JsonValue::Null => false,
-            JsonValue::Bool(value) => *value,
+            JsonValue::Bool(value) => value.required(),
             JsonValue::Number(number) => {
                 number.as_i64().is_some_and(|value| value != 0)
                     || number.as_u64().is_some_and(|value| value != 0)
@@ -40,6 +40,20 @@ impl Value for JsonValue {
             JsonValue::String(value) => !value.is_empty(),
             JsonValue::Array(value) => !value.is_empty(),
             JsonValue::Object(value) => !value.is_empty(),
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        match self {
+            JsonValue::Bool(value) => value.is_default(),
+            _ => !self.required(),
+        }
+    }
+
+    fn is_empty_value(&self) -> bool {
+        match self {
+            JsonValue::Bool(value) => value.is_empty_value(),
+            _ => !self.required(),
         }
     }
 

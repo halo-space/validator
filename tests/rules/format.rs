@@ -1,4 +1,5 @@
 
+#[cfg(feature = "network")]
 #[derive(Debug, Validate)]
 struct Formats {
     #[validate(email)]
@@ -14,6 +15,7 @@ struct Formats {
     slug: String,
 }
 
+#[cfg(feature = "network")]
 #[tokio::test]
 async fn email_url_regex_pass() {
     let value = Formats {
@@ -26,6 +28,7 @@ async fn email_url_regex_pass() {
     Validator::new().validate(&value).await.unwrap();
 }
 
+#[cfg(feature = "network")]
 #[tokio::test]
 async fn email_url_regex_fail() {
     let value = Formats {

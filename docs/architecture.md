@@ -38,8 +38,6 @@ rendering. In other words, reflection is only a field-access backend, not a new
 validation engine.
 
 
-## Current Limits
-
 ## Configuration and extension boundary
 
 `Validator` owns validation execution and runtime caches. `Config` owns rules,
@@ -55,6 +53,8 @@ let config = Config::default()
 let validator = Validator::from(config);
 ```
 
+Use `Validator::with_schema(config.bind(schema))` to keep the configured rules, providers and cache settings. Passing a schema directly uses the default configuration.
+
 Use `Config::cache(capacity)` to configure the shared capacity for expression,
 group, spec, and Schema caches without exposing internal cache types.
 
@@ -63,6 +63,8 @@ group, spec, and Schema caches without exposing internal cache types.
 returns cache hit and miss counters. Built-in format and network rules are
 controlled by the `format` and `network` features, which are enabled by
 default; use `--no-default-features` for a smaller build.
+
+A validator binds one schema. A zero capacity disables tree caching. Any positive capacity retains the first successfully compiled tree. Expression, group, spec and regex caches evict the least recently used entry.
 
 New extension points belong in their domain module. The derive macro only emits
 field access and execution calls; rule implementations, signatures, errors, and

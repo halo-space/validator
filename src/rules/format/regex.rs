@@ -1,4 +1,4 @@
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use regex::Regex as Pattern;
 
@@ -7,13 +7,13 @@ use crate::{Field, Rule, Signature};
 
 #[derive(Debug)]
 pub(crate) struct Regex {
-    cache: RwLock<Cache<String, Result<Arc<Pattern>, String>>>,
+    cache: Cache<String, Result<Arc<Pattern>, String>>,
 }
 
 impl Default for Regex {
     fn default() -> Self {
         Self {
-            cache: RwLock::new(Cache::new(CAPACITY)),
+            cache: Cache::new(CAPACITY),
         }
     }
 }
@@ -49,31 +49,12 @@ impl Rule for Regex {
 
 impl Regex {
     fn pattern(&self, pattern: &str) -> Result<Arc<Pattern>, crate::Error> {
-        if let Some(regex) = self
-            .cache
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(pattern)
-            .cloned()
-        {
-            if let Ok(mut cache) = self.cache.try_write() {
-                cache.touch(pattern);
-            }
-            return regex.map_err(|reason| invalid(pattern, reason));
-        }
-
-        let regex = Pattern::new(pattern)
-            .map(Arc::new)
-            .map_err(|error| error.to_string());
-        let mut cache = self
-            .cache
-            .write()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(regex) = cache.get(pattern).cloned() {
-            return regex.map_err(|reason| invalid(pattern, reason));
-        }
-
-        cache.insert(pattern.to_owned(), regex.clone());
+        let regex = self.cache.get(pattern).unwrap_or_else(|| {
+            let compiled = Pattern::new(pattern)
+                .map(Arc::new)
+                .map_err(|error| error.to_string());
+            self.cache.insert(pattern.to_owned(), compiled)
+        });
         regex.map_err(|reason| invalid(pattern, reason))
     }
 }

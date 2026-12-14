@@ -1,5 +1,3 @@
-#![cfg(feature = "format")]
-
 use halo::validator::prelude::*;
 use serde_json::json;
 
@@ -118,6 +116,7 @@ struct InvalidLengthBounds {
     value: String,
 }
 
+#[cfg(feature = "format")]
 #[derive(Debug, Validate)]
 struct InvalidSkippedRegex {
     #[validate(omitempty, regex(pattern = "["))]
@@ -132,6 +131,7 @@ struct InvalidConditionParameter {
     name: String,
 }
 
+#[cfg(feature = "format")]
 #[derive(Debug, Validate)]
 struct InvalidEmptyDive {
     #[validate(dive(regex(pattern = "[")))]
@@ -320,7 +320,7 @@ async fn derive_alias_cannot_hide_field_access() {
 
 #[tokio::test]
 async fn signatures_reject_unknown_missing_and_extra_parameters() {
-    for expression in ["min(mian=3)", "min", "email(foo=bar)"] {
+    for expression in ["min(mian=3)", "min", "required(foo=bar)"] {
         let error = Validator::new()
             .value(&"rust", expression)
             .await
@@ -384,13 +384,16 @@ fields:
         .unwrap_err();
     assert!(matches!(schema, Error::InvalidRuleExpression { .. }));
 
-    let validator = Validator::new();
-    for _ in 0..2 {
-        let regex = validator
-            .value(&"value", r#"regex(pattern="[")"#)
-            .await
-            .unwrap_err();
-        assert!(matches!(regex, Error::InvalidRuleExpression { .. }));
+    #[cfg(feature = "format")]
+    {
+        let validator = Validator::new();
+        for _ in 0..2 {
+            let regex = validator
+                .value(&"value", r#"regex(pattern="[")"#)
+                .await
+                .unwrap_err();
+            assert!(matches!(regex, Error::InvalidRuleExpression { .. }));
+        }
     }
 }
 
@@ -403,10 +406,12 @@ async fn parameter_preflight_runs_before_every_data_short_circuit() {
             .value(&Option::<i32>::None, "min=invalid")
             .await
             .unwrap_err(),
+        #[cfg(feature = "format")]
         validator
             .value(&String::new(), r#"omitempty,regex(pattern="[")"#)
             .await
             .unwrap_err(),
+        #[cfg(feature = "format")]
         validator
             .value(&"ok", r#"eq=ok|regex("[")"#)
             .await
@@ -427,13 +432,16 @@ async fn parameter_preflight_runs_before_every_data_short_circuit() {
         assert!(matches!(error, Error::InvalidRuleExpression { .. }));
     }
 
-    let derive = validator
-        .validate(&InvalidSkippedRegex {
-            value: String::new(),
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(derive, Error::InvalidRuleExpression { .. }));
+    #[cfg(feature = "format")]
+    {
+        let derive = validator
+            .validate(&InvalidSkippedRegex {
+                value: String::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(derive, Error::InvalidRuleExpression { .. }));
+    }
 
     let condition = validator
         .validate(&InvalidConditionParameter {
@@ -494,11 +502,14 @@ fields:
 #[tokio::test]
 async fn empty_dive_still_preflights_element_rules() {
     let validator = Validator::new();
-    let error = validator
-        .validate(&InvalidEmptyDive { values: Vec::new() })
-        .await
-        .unwrap_err();
-    assert!(matches!(error, Error::InvalidRuleExpression { .. }));
+    #[cfg(feature = "format")]
+    {
+        let error = validator
+            .validate(&InvalidEmptyDive { values: Vec::new() })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::InvalidRuleExpression { .. }));
+    }
 
     let error = validator
         .validate(&InvalidEmptyMapDive {
@@ -553,6 +564,7 @@ fields:
     );
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_parameter_preflight_precedes_root_and_field_type_checks() {
     let schema = Schema::from_yaml(
@@ -656,6 +668,7 @@ async fn recursive_aliases_are_rejected() {
     ));
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn nested_alias_preserves_outer_rule() {
     let fields = Validator::new()
@@ -733,11 +746,11 @@ async fn rule_runs_through_value_entry_point() {
 async fn cache_stats_report_hits_and_misses() {
     let validator = Validator::new();
     validator
-        .value(&"valid@example.com", "email")
+        .value(&"valid@example.com", "required")
         .await
         .unwrap();
     validator
-        .value(&"valid@example.com", "email")
+        .value(&"valid@example.com", "required")
         .await
         .unwrap();
 

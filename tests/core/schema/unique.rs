@@ -1,3 +1,4 @@
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_unique_field_validates_array_object_fields() {
     let schema = Schema::from_yaml(
@@ -234,6 +235,7 @@ fields:
     );
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_array_fields_report_indexed_child_errors() {
     let schema = Schema::from_yaml(

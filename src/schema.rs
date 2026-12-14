@@ -29,9 +29,6 @@ pub(crate) fn internal_rule_names() -> impl Iterator<Item = &'static str> {
     [TYPE_FAILURE].into_iter()
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct SchemaId(Arc<str>);
-
 #[derive(Clone, Debug)]
 /// A strict dynamic validation schema parsed from YAML or JSON.
 pub struct Schema {
@@ -40,9 +37,17 @@ pub struct Schema {
 
 #[derive(Debug)]
 struct Inner {
-    id: SchemaId,
+    id: String,
     fields: BTreeMap<String, FieldDef>,
 }
+
+impl PartialEq for Schema {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner) || self.inner.id == other.inner.id
+    }
+}
+
+impl Eq for Schema {}
 
 impl Schema {
     /// Parses a schema from YAML text.
@@ -67,10 +72,6 @@ impl Schema {
         Self::from_value(value)
     }
 
-    pub(crate) fn id(&self) -> SchemaId {
-        self.inner.id.clone()
-    }
-
     pub(crate) fn compile(&self, registry: &Registry) -> Result<Tree, Error> {
         Tree::compile(&self.inner.fields, registry)
     }
@@ -80,7 +81,7 @@ impl Schema {
             .as_object()
             .ok_or_else(|| invalid("schema must be an object"))?;
         reject_unknown_keys(object, &["fields"], "schema")?;
-        let id = SchemaId(Arc::from(fingerprint(&value)));
+        let id = fingerprint(&value);
         let fields = object
             .get("fields")
             .and_then(JsonValue::as_object)

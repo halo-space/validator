@@ -16,8 +16,6 @@ Go 版 validator 可以直接依赖语言级运行时反射来读取结构体字
 替换边界必须保持很窄：未来的 Rust 反射或 `facet` 后端只能替换 validator 如何发现字段、读取字段值，不能替换公开的 `#[validate(...)]` DSL、规则注册表、`Value` / `Kind` 语义、`Error` / `FieldError` 错误模型、Schema 规则语义和 i18n 渲染。也就是说，反射只是一种字段访问后端，不是另一套校验引擎。
 
 
-## 当前边界
-
 ## 配置与扩展边界
 
 `Validator` 负责执行校验和维护运行时缓存，`Config` 负责规则、Alias
@@ -33,6 +31,8 @@ let config = Config::default()
 let validator = Validator::from(config);
 ```
 
+绑定 Schema 时，使用 `Validator::with_schema(config.bind(schema))` 复用配置中的规则、Provider 和缓存设置。直接传入 Schema 会使用默认配置。
+
 缓存容量通过 `Config::cache(capacity)` 配置，执行器内部的表达式、规则组、
 Spec 和 Schema 缓存使用同一容量策略。
 
@@ -40,6 +40,8 @@ Spec 和 Schema 缓存使用同一容量策略。
 `schema_cache(...)` 可以分别调整容量。`Validator::stats()` 提供命中和未命中
 快照。内置格式规则和网络规则分别由 `format`、`network` feature 控制，默认
 开启；精简构建可以使用 `--no-default-features`。
+
+单个 Validator 只绑定一个 Schema。缓存容量为 0 时每次重新编译，大于 0 时复用首次成功编译的树。表达式、规则组、Spec 和正则缓存按最近使用顺序淘汰。
 
 新的扩展应放入所属领域模块。derive 宏只生成字段访问和执行调用，规则
 实现、参数签名、错误模型和 Schema 执行继续由核心层统一负责。

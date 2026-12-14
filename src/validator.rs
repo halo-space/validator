@@ -1,21 +1,64 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock};
 
 use crate::core::{CAPACITY, Cache, Context, Expr, Fields, Group, Registry};
-use crate::schema::{Schema, SchemaId, Tree};
+use crate::schema::Tree;
 use crate::target::FieldTarget;
-use crate::traits::{Selective, Validate};
-use crate::{Error, Namespace, Provider, Rule, Value};
+use crate::traits::Selective;
 
-#[path = "validator/cache.rs"]
 mod cache;
-#[path = "validator/derive.rs"]
 mod derive;
+
+/// Common types and traits for `use halo::validator::prelude::*;`.
+pub mod prelude {
+    pub use super::{Config, Stats, Validator};
+    pub use crate::core::{
+        Error, Field, FieldError, FloatKind, IntKind, Kind, Namespace, Number, Param, Params, Rule,
+        Signature, UintKind, Value,
+    };
+    pub use crate::rule::Provider;
+    pub use crate::schema::Schema;
+    pub use crate::traits::Validate;
+    pub use validator_derive::Validate;
+}
+
+pub use prelude::*;
+
+/// Localized rendering for validation failures.
+pub mod i18n {
+    pub use crate::i18n::*;
+}
+
+/// Struct-level validation error builders.
+pub mod valid {
+    pub use crate::valid::*;
+}
+
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::core::{
+        Access, Context, FieldRef, Projection, RawParams, Resolve, Segment, Spec,
+    };
+    pub use crate::target::FieldTarget;
+    pub use crate::traits::Selective;
+}
 
 /// Configures rules, aliases, and validation extensions.
 pub struct Config {
     pub(crate) registry: Registry,
     cache: Limits,
+}
+
+/// A schema paired with its rule registry and cache settings by [Config::bind].
+pub struct Binding {
+    config: Config,
+    schema: Schema,
+}
+
+impl From<Schema> for Binding {
+    fn from(schema: Schema) -> Self {
+        Config::default().bind(schema)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +111,14 @@ impl Config {
         provider.register(self)
     }
 
+    /// Pairs this configuration with a schema for [Validator::with_schema].
+    pub fn bind(self, schema: Schema) -> Binding {
+        Binding {
+            config: self,
+            schema,
+        }
+    }
+
     /// Sets the capacity shared by expression, group, spec, and schema caches.
     pub fn cache(mut self, capacity: usize) -> Self {
         self.cache = Limits {
@@ -97,7 +148,7 @@ impl Config {
         self
     }
 
-    /// Sets the Schema tree cache capacity.
+    /// Zero disables caching. Any positive capacity retains the single bound schema tree.
     pub fn schema_cache(mut self, capacity: usize) -> Self {
         self.cache.schema = capacity;
         self
@@ -114,10 +165,10 @@ impl Default for Config {
 pub struct Validator {
     pub(crate) config: Config,
     schema: Option<Schema>,
-    expression_cache: RwLock<Cache<String, Arc<Vec<Expr>>>>,
-    compiled_cache: RwLock<Cache<String, Arc<Group>>>,
-    spec_cache: RwLock<Cache<cache::SpecKey, Arc<Group>>>,
-    schema_cache: RwLock<Cache<SchemaId, Arc<Tree>>>,
+    expression_cache: Cache<String, Arc<Vec<Expr>>>,
+    compiled_cache: Cache<String, Arc<Group>>,
+    spec_cache: Cache<cache::SpecKey, Arc<Group>>,
+    schema_cache: OnceLock<Arc<Tree>>,
     metrics: Metrics,
 }
 
@@ -216,18 +267,18 @@ impl Validator {
 
     /// Creates a validator from a configured rule set.
     pub fn from(config: Config) -> Self {
-        Self::with_config(config)
+        Self::build(config, None)
     }
 
-    fn with_config(config: Config) -> Self {
+    fn build(config: Config, schema: Option<Schema>) -> Self {
         let cache = config.cache;
         Self {
             config,
-            schema: None,
-            expression_cache: RwLock::new(Cache::new(cache.expression)),
-            compiled_cache: RwLock::new(Cache::new(cache.compiled)),
-            spec_cache: RwLock::new(Cache::new(cache.spec)),
-            schema_cache: RwLock::new(Cache::new(cache.schema)),
+            schema,
+            expression_cache: Cache::new(cache.expression),
+            compiled_cache: Cache::new(cache.compiled),
+            spec_cache: Cache::new(cache.spec),
+            schema_cache: OnceLock::new(),
             metrics: Metrics::default(),
         }
     }
@@ -238,10 +289,10 @@ impl Validator {
     }
 
     /// Creates a validator configured to execute the supplied dynamic schema.
-    pub fn with_schema(schema: Schema) -> Self {
-        let mut validator = Self::new();
-        validator.schema = Some(schema);
-        validator
+    /// Pass [Config::bind] to use custom rules and cache settings.
+    pub fn with_schema(binding: impl Into<Binding>) -> Self {
+        let Binding { config, schema } = binding.into();
+        Self::build(config, Some(schema))
     }
 
     /// Validates a value through its [`Validate`] implementation.
@@ -250,6 +301,24 @@ impl Validator {
     }
 
     /// Validates only the selected relative Rust field paths.
+    ///
+    /// Deriving [Validate] generates field selection. A manual [Validate]
+    /// implementation alone does not provide access to individual fields.
+    ///
+    /// ```compile_fail,E0277
+    /// use halo::validator::prelude::*;
+    ///
+    /// struct Manual;
+    /// impl Validate for Manual {
+    ///     async fn validate(&self, _: &Validator) -> Result<(), Error> {
+    ///         Ok(())
+    ///     }
+    /// }
+    ///
+    /// async fn check() {
+    ///     Validator::new().partial(&Manual, ["field"]).await.unwrap();
+    /// }
+    /// ```
     pub async fn partial<T, I, S>(&self, value: &T, fields: I) -> Result<(), Error>
     where
         T: Validate + Selective,
@@ -259,8 +328,7 @@ impl Validator {
         let fields = Fields::new(fields);
         let context = Context::partial(&fields);
         let result = value.__validate_with_context(self, &context).await;
-        fields.verify()?;
-        result
+        fields.finish(result)
     }
 
     /// Validates every field except the selected relative Rust field paths.
@@ -273,8 +341,7 @@ impl Validator {
         let fields = Fields::new(fields);
         let context = Context::except(&fields);
         let result = value.__validate_with_context(self, &context).await;
-        fields.verify()?;
-        result
+        fields.finish(result)
     }
 
     /// Validates fields for which the relative Namespace predicate returns true.

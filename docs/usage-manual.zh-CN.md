@@ -4,17 +4,21 @@
 
 ## 1. 安装
 
-项目发布在 crates.io：
+本手册适用于 `halo-validator 0.5`。主包会自动引入对应版本的 derive 宏。
 
 ```toml
 [dependencies]
-halo = { package = "halo-validator", version = "0.3" }
+halo = { package = "halo-validator", version = "0.5" }
+tokio = { version = "1", features = ["macros", "rt"] }
+serde_json = "1"
 ```
+
+示例使用 Tokio 启动程序。库本身不依赖 Tokio，已有异步运行时的项目可以直接在异步函数中调用校验方法。
 
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.4.1" }
+halo = { package = "halo-validator", version = "=0.5.0" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -38,7 +42,8 @@ struct User {
     age: u8,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let user = User {
         name: "alice".to_owned(),
         email: "alice@example.com".to_owned(),
@@ -275,7 +280,29 @@ let validator = Validator::new();
 
 ```rust
 let validator = Validator::try_new()?;
-let validator = Validator::with_schema(schema);
+```
+
+使用自定义配置绑定 Schema 时，Provider 注册的规则和缓存设置也会生效。以下示例让 YAML 中的 `present` 复用必填规则。
+
+```rust
+use halo::validator::prelude::*;
+
+struct Business;
+
+impl Provider for Business {
+    fn register(&self, config: Config) -> Result<Config, Error> {
+        config.alias("present", "required")
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let config = Config::default().provider(Business)?.cache(128);
+    let schema = Schema::from_yaml("fields:\n  enabled: {type: boolean, rules: [present]}")?;
+    let validator = Validator::with_schema(config.bind(schema));
+    validator.check_map(&serde_json::json!({"enabled": false})).await?;
+    Ok(())
+}
 ```
 
 生产构建建议固定具体版本，并提交 `Cargo.lock`，避免依赖内容无提示变化。

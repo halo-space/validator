@@ -42,6 +42,8 @@ Current built-in rules:
   `uuid5_rfc4122`, `ulid`, `tcp4`, `tcp6`, `tcp`, `udp4`, `udp6`, `udp`
 - Alias: `iscolor`
 
+Native, JSON and schema booleans share the same presence semantics. Both `true` and `false` satisfy `required`. Only `false` is the default and is skipped by `omitempty`. Missing fields and `null` fail `required`. Cross-field presence checks follow the same convention.
+
 ## Parameter Signatures
 
 Rule parameters are strict. Positional and named parameters cannot be mixed in

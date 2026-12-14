@@ -14,12 +14,15 @@ configuration spellings.
 
 ## Install
 
-The crate is available from crates.io:
+Add `halo-validator` to `Cargo.toml` under the name `halo`. The derive macro is included.
 
 ```toml
 [dependencies]
-halo = { package = "halo-validator", version = "0.3" }
+halo = { package = "halo-validator", version = "0.5" }
+tokio = { version = "1", features = ["macros", "rt"] }
 ```
+
+The example uses Tokio to run the application. The library has no Tokio dependency. In an existing async application, use its runtime.
 
 Pin an exact version and commit `Cargo.lock` when reproducible builds matter.
 
@@ -42,6 +45,7 @@ struct User {
     email: String,
 }
 
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Validator::new().validate(&User {
         name: "alice".to_owned(),
@@ -50,6 +54,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## Migrating from 0.4
+
+- Replace crate-root type imports and `halo::prelude::*` with `use halo::validator::prelude::*;`.
+- Async struct-level checks must return `()` and report errors through `Valid`. Custom `Rule::check` implementations still return `Result<bool, Error>`.
+- Schema booleans now follow native presence semantics. An explicit `false` satisfies `required` and triggers `required_with` on dependent fields.
+- Use `Validator::with_schema(config.bind(schema))` to retain registered providers and cache settings.
 
 ## Documentation
 

@@ -1,3 +1,4 @@
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn direct_value_passes() -> Result<(), Box<dyn std::error::Error>> {
     Validator::new().value(&"team@example.com", "required,email").await?;
@@ -5,6 +6,7 @@ async fn direct_value_passes() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn direct_value_reports_value_namespace() {
     let fields = fields(
@@ -19,6 +21,7 @@ async fn direct_value_reports_value_namespace() {
     assert_eq!(fields[0].rule(), "email");
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn repeated_direct_value_validation_preserves_errors() {
     let validator = Validator::new();
@@ -32,6 +35,7 @@ async fn repeated_direct_value_validation_preserves_errors() {
     assert_eq!(first, second);
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn cached_groups_remain_valid_after_registry_extension() -> Result<(), Box<dyn std::error::Error>> {
     let validator = Validator::new();
@@ -48,6 +52,7 @@ async fn cached_groups_remain_valid_after_registry_extension() -> Result<(), Box
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn direct_value_omitempty_skips_empty_value() -> Result<(), Box<dyn std::error::Error>> {
     Validator::new().value(&String::new(), "omitempty,email").await?;
@@ -72,6 +77,7 @@ async fn direct_value_alias_preserves_rule_and_reason() -> Result<(), Box<dyn st
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn direct_value_alias_omitempty_skips_empty_value() -> Result<(), Box<dyn std::error::Error>> {
     Validator::new()
@@ -81,6 +87,7 @@ async fn direct_value_alias_omitempty_skips_empty_value() -> Result<(), Box<dyn 
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn direct_value_alias_omitempty_skips_following_rules() -> Result<(), Box<dyn std::error::Error>> {
     Validator::new()
@@ -90,6 +97,7 @@ async fn direct_value_alias_omitempty_skips_following_rules() -> Result<(), Box<
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn alias_omitempty_in_alternative_skips_following_rules() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -100,12 +108,14 @@ async fn alias_omitempty_in_alternative_skips_following_rules() -> Result<(), Bo
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[derive(Debug, Validate)]
 struct OptionalAliasEmail {
     #[validate(alias = "optional_email", required)]
     email: String,
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn derive_alias_omitempty_skips_following_rules() -> Result<(), Box<dyn std::error::Error>> {
     Validator::new()
@@ -117,6 +127,7 @@ async fn derive_alias_omitempty_skips_following_rules() -> Result<(), Box<dyn st
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_alias_omitempty_skips_following_rules() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(
@@ -137,6 +148,7 @@ fields:
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn direct_value_alternatives_preserve_joined_reason() {
     let fields = fields(

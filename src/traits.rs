@@ -14,6 +14,6 @@ pub trait Selective: Sync {
     fn __validate_with_context(
         &self,
         validator: &Validator,
-        context: &crate::__private::Context<'_>,
+        context: &crate::core::Context<'_>,
     ) -> impl Future<Output = Result<(), Error>> + Send;
 }

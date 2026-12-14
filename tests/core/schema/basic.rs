@@ -1,3 +1,4 @@
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_yaml_validates_map_data() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(
@@ -52,6 +53,7 @@ async fn schema_json_validates_map_data() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_missing_required_field_reports_required() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(
@@ -78,6 +80,7 @@ fields:
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_missing_optional_field_is_skipped() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(
@@ -229,6 +232,7 @@ fields:
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn schema_rejects_duplicate_alias_name() -> Result<(), Box<dyn std::error::Error>> {
     let schema = Schema::from_yaml(

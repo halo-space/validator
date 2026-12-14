@@ -1,6 +1,3 @@
-use std::future::Future;
-use std::pin::Pin;
-
 use crate::core::{
     Access, Context, Error, Field, FieldError, FieldParts, Items, Params, Runner, Value,
 };
@@ -98,62 +95,60 @@ impl Group {
             .map(|_| ())
     }
 
-    fn run<'a, V: Value + 'a>(
-        &'a self,
-        errors: &'a mut Vec<FieldError>,
-        target: &'a FieldMeta<'a>,
-        value: &'a V,
-        context: &'a Context<'a>,
-        display_rule: Option<&'a str>,
-        scope: Scope<'a>,
-    ) -> Pin<Box<dyn Future<Output = Result<Flow, Error>> + Send + 'a>> {
-        Box::pin(async move {
-            let exec = Execution {
-                context,
-                display_rule,
-                scope,
-            };
+    async fn run<V: Value>(
+        &self,
+        errors: &mut Vec<FieldError>,
+        target: &FieldMeta<'_>,
+        value: &V,
+        context: &Context<'_>,
+        display_rule: Option<&str>,
+        scope: Scope<'_>,
+    ) -> Result<Flow, Error> {
+        let exec = Execution {
+            context,
+            display_rule,
+            scope,
+        };
 
-            for step in &self.steps {
-                match step {
-                    Step::Check(check) => {
-                        if self
-                            .execute_check(errors, target, value, check, &exec)
-                            .await?
-                            == Flow::Stop
-                        {
-                            return Ok(Flow::Stop);
+        for step in &self.steps {
+            match step {
+                Step::Check(check) => {
+                    if self
+                        .execute_check(errors, target, value, check, &exec)
+                        .await?
+                        == Flow::Stop
+                    {
+                        return Ok(Flow::Stop);
+                    }
+                }
+                Step::Any { checks, reason } => {
+                    let mut passes = false;
+                    for check in checks {
+                        match self.evaluate(target, value, check, &exec).await? {
+                            CheckOutput::Pass => {
+                                passes = true;
+                                break;
+                            }
+                            CheckOutput::Fail => {}
+                            CheckOutput::Stop => return Ok(Flow::Stop),
                         }
                     }
-                    Step::Any { checks, reason } => {
-                        let mut passes = false;
-                        for check in checks {
-                            match self.evaluate(target, value, check, &exec).await? {
-                                CheckOutput::Pass => {
-                                    passes = true;
-                                    break;
-                                }
-                                CheckOutput::Fail => {}
-                                CheckOutput::Stop => return Ok(Flow::Stop),
-                            }
-                        }
 
-                        if !passes {
-                            let rule = exec.display_rule.unwrap_or(reason);
-                            errors.push(field_error(
-                                target.target.clone(),
-                                value.kind(),
-                                rule,
-                                reason,
-                                Params::new(),
-                            ));
-                        }
+                    if !passes {
+                        let rule = exec.display_rule.unwrap_or(reason);
+                        errors.push(field_error(
+                            target.target.clone(),
+                            value.kind(),
+                            rule,
+                            reason,
+                            Params::new(),
+                        ));
                     }
                 }
             }
+        }
 
-            Ok(Flow::Continue)
-        })
+        Ok(Flow::Continue)
     }
 
     async fn execute_check<V: Value>(
@@ -196,16 +191,15 @@ impl Group {
                 }
             }
             Check::Alias { name, group } => {
-                return group
-                    .run(
-                        errors,
-                        target,
-                        value,
-                        exec.context,
-                        Some(exec.display_rule.unwrap_or(name)),
-                        exec.scope,
-                    )
-                    .await;
+                return Box::pin(group.run(
+                    errors,
+                    target,
+                    value,
+                    exec.context,
+                    Some(exec.display_rule.unwrap_or(name)),
+                    exec.scope,
+                ))
+                .await;
             }
         }
 
@@ -248,9 +242,9 @@ impl Group {
             ),
             Check::Alias { name: _, group } => {
                 let mut errors = Vec::new();
-                let flow = group
-                    .run(&mut errors, target, value, exec.context, None, exec.scope)
-                    .await?;
+                let flow =
+                    Box::pin(group.run(&mut errors, target, value, exec.context, None, exec.scope))
+                        .await?;
                 if flow == Flow::Stop && errors.is_empty() {
                     Ok(CheckOutput::Stop)
                 } else if errors.is_empty() {

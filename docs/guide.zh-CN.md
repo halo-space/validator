@@ -19,7 +19,8 @@ struct User {
     age: u8,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let user = User {
         name: "alice".to_owned(),
         email: "alice@example.com".to_owned(),
@@ -65,16 +66,17 @@ namespace 可能被回调多次，业务逻辑不能依赖调用次数。struct-
 ```rust
 use halo::validator::prelude::*;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let email = "alice@example.com";
 
-    Validator::new().value(&email, "required,email")?;
-    Validator::new().value(&"192.168.0.0/24", "cidr")?;
-    Validator::new().value(&"1.foo.com", "hostname_rfc1123")?;
-    Validator::new().value(&"550e8400-e29b-41d4-a716-446655440000", "uuid4")?;
-    Validator::new().value(&"01BX5ZZKBKACTAV9WEVGEMMVRZ", "ulid")?;
-    Validator::new().value(&r#"{"ok":true}"#, "json")?;
-    Validator::new().value(&"2026-07-08T12:30:00+08:00", "datetime")?;
+    Validator::new().value(&email, "required,email").await?;
+    Validator::new().value(&"192.168.0.0/24", "cidr").await?;
+    Validator::new().value(&"1.foo.com", "hostname_rfc1123").await?;
+    Validator::new().value(&"550e8400-e29b-41d4-a716-446655440000", "uuid4").await?;
+    Validator::new().value(&"01BX5ZZKBKACTAV9WEVGEMMVRZ", "ulid").await?;
+    Validator::new().value(&r#"{"ok":true}"#, "json").await?;
+    Validator::new().value(&"2026-07-08T12:30:00+08:00", "datetime").await?;
     Ok(())
 }
 ```
@@ -226,10 +228,12 @@ struct Event {
     end_at: i64,
 }
 
+#[derive(Debug)]
 struct Contact {
     email: String,
 }
 
+#[derive(Debug)]
 struct Profile {
     contact: Contact,
 }
@@ -308,7 +312,8 @@ struct Event {
     updated_at: SystemTime,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let now = SystemTime::now();
     let event = Event {
         created_at: now.checked_sub(Duration::from_secs(60)).unwrap(),
@@ -317,7 +322,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     Validator::new().validate(&event).await?;
-    Validator::new().value(&event.created_at, "lte")?;
+    Validator::new().value(&event.created_at, "lte").await?;
     Ok(())
 }
 ```
@@ -330,6 +335,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 当校验条件属于内置规则表达不了的业务逻辑时，可以使用结构体级 check 函数。
 
+结构体级回调必须是返回 `()` 的异步函数。请通过 `Valid` 写入字段错误。返回 `bool` 或 `Result` 会导致编译失败。
+
 ```rust
 use halo::validator::prelude::*;
 
@@ -340,7 +347,7 @@ struct Draft {
     title: String,
 }
 
-fn validate_draft(draft: &Draft, valid: &mut halo::validator::valid::Valid<'_>) {
+async fn validate_draft(draft: &Draft, valid: &mut halo::validator::valid::Valid<'_>) {
     if draft.name.is_empty() && draft.title.is_empty() {
         valid
             .field("name")

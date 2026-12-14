@@ -1,17 +1,17 @@
-#![cfg(feature = "format")]
-
 use halo::validator::prelude::*;
 
 fn fields(error: halo::validator::Error) -> Vec<halo::validator::FieldError> {
     error.into_fields().expect("expected validation errors")
 }
 
+#[cfg(feature = "format")]
 #[derive(Debug, Validate)]
 struct Account {
     #[validate(required, email)]
     email: String,
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn zh_cn_renders_messages_and_keeps_context() {
     let account = Account {
@@ -30,6 +30,7 @@ async fn zh_cn_renders_messages_and_keeps_context() {
     assert_eq!(messages[0].kind, Kind::String);
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn en_renders_messages() {
     let account = Account {
@@ -42,6 +43,7 @@ async fn en_renders_messages() {
     assert_eq!(messages[0].text, "email must be a valid email address");
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn dynamic_locale_selection_uses_fallback() {
     let account = Account {
@@ -57,6 +59,7 @@ async fn dynamic_locale_selection_uses_fallback() {
     assert_eq!(fr[0].text, "email格式不正确");
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn missing_locale_and_fallback_still_render_default_text() {
     let account = Account {
@@ -70,6 +73,7 @@ async fn missing_locale_and_fallback_still_render_default_text() {
     assert_eq!(messages[0].text, "Account.email failed email");
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn user_locale_overrides_rule_and_field_label() {
     let account = Account {
@@ -90,6 +94,7 @@ async fn user_locale_overrides_rule_and_field_label() {
     assert_eq!(messages[0].text, "请输入正确的邮箱");
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn yaml_locale_renders_messages() -> Result<(), Box<dyn std::error::Error>> {
     let account = Account {
@@ -117,6 +122,7 @@ fields:
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn json_locale_renders_messages() -> Result<(), Box<dyn std::error::Error>> {
     let account = Account {
@@ -166,6 +172,7 @@ rules:
     ));
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn loaded_locale_overrides_builtin_locale() -> Result<(), Box<dyn std::error::Error>> {
     let account = Account {
@@ -304,6 +311,7 @@ async fn alias_falls_back_to_reason_template() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn nested_alias_uses_outer_template_and_actual_reason()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -327,12 +335,14 @@ async fn nested_alias_uses_outer_template_and_actual_reason()
     Ok(())
 }
 
+#[cfg(feature = "format")]
 #[derive(Debug, Validate)]
 struct ColorAlias {
     #[validate(alias = "iscolor")]
     color: String,
 }
 
+#[cfg(feature = "format")]
 #[tokio::test]
 async fn built_in_locales_render_iscolor_alias_message() {
     let value = ColorAlias {
@@ -444,6 +454,7 @@ async fn template_substitutions_are_not_rendered_twice() {
     assert_eq!(messages[0].text, "{rule} expected {field} ({unknown})");
 }
 
+#[cfg(feature = "network")]
 #[derive(Debug, Validate)]
 struct NewRuleMessages {
     #[validate(eq = "published")]
@@ -474,6 +485,7 @@ struct NewRuleMessages {
     username: String,
 }
 
+#[cfg(feature = "network")]
 #[tokio::test]
 async fn i18n_renders_new_rule_messages() {
     let value = NewRuleMessages {

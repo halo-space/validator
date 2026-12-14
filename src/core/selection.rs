@@ -28,7 +28,15 @@ impl Fields {
         }
     }
 
-    pub(crate) fn verify(&self) -> Result<(), Error> {
+    // A configuration error can abort traversal before valid paths are visited.
+    pub(crate) fn finish(&self, result: Result<(), Error>) -> Result<(), Error> {
+        if matches!(result, Ok(()) | Err(Error::Failed(_))) {
+            self.verify()?;
+        }
+        result
+    }
+
+    fn verify(&self) -> Result<(), Error> {
         match self
             .values
             .iter()

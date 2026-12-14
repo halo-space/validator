@@ -31,7 +31,7 @@ Alias when present.
 | `InvalidData` | Serialization or locale resource parsing failed. |
 
 ```rust
-let error = Validator::new().validate(&value).unwrap_err();
+let error = Validator::new().validate(&value).await.unwrap_err();
 
 for field in error.fields().unwrap_or_default() {
     println!(

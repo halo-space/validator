@@ -13,12 +13,15 @@ Schema 校验和可扩展规则注册表实现。项目处于早期开发阶段�
 
 ## 安装
 
-项目发布在 crates.io，可直接添加依赖：
+在 `Cargo.toml` 中用 `halo` 作为依赖名。主包已包含 derive 宏。
 
 ```toml
 [dependencies]
-halo = { package = "halo-validator", version = "0.3" }
+halo = { package = "halo-validator", version = "0.5" }
+tokio = { version = "1", features = ["macros", "rt"] }
 ```
+
+示例使用 Tokio 启动程序。库本身不依赖 Tokio，已有异步运行时的项目可以直接在异步函数中调用校验方法。
 
 需要可复现构建时，请固定具体版本，并提交 `Cargo.lock`。
 
@@ -40,6 +43,7 @@ struct User {
     email: String,
 }
 
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Validator::new().validate(&User {
         name: "alice".to_owned(),
@@ -48,6 +52,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## 从 0.4 迁移
+
+- 将根级类型导入和 `halo::prelude::*` 改为 `use halo::validator::prelude::*;`。
+- 结构体级 `check` 回调必须异步返回 `()`，通过 `Valid` 添加错误。自定义规则的 `Rule::check` 仍返回 `Result<bool, Error>`。
+- Schema 与原生布尔值的必填语义一致。显式传入的 `false` 通过 `required`，也会触发其他字段的 `required_with`。
+- 使用 `Validator::with_schema(config.bind(schema))` 保留已注册的 Provider 和缓存设置。
 
 ## 文档
 

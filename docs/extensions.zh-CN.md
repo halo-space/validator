@@ -15,7 +15,8 @@ struct Account {
     name: String,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let account = Account {
         name: "al".to_owned(),
     };
@@ -23,6 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let error = Validator::new()
         .alias("username", "required,length(min=3,max=20)")?
         .validate(&account)
+        .await
         .unwrap_err();
 
     assert_eq!(error.fields().unwrap().len(), 1);
@@ -73,7 +75,8 @@ struct Post {
     slug: String,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let post = Post {
         slug: "hello-rust".to_owned(),
     };

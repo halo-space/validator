@@ -37,6 +37,14 @@ impl CoreValue for Field<'_> {
         self.value.is_some_and(CoreValue::required)
     }
 
+    fn is_default(&self) -> bool {
+        self.value.is_none_or(CoreValue::is_default)
+    }
+
+    fn is_empty_value(&self) -> bool {
+        self.value.is_none_or(CoreValue::is_empty_value)
+    }
+
     fn string(&self) -> Option<Cow<'_, str>> {
         self.value.and_then(CoreValue::string)
     }

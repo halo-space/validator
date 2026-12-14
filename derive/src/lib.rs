@@ -14,7 +14,7 @@ use syn::{Data, DeriveInput, Fields, LitStr, parse_macro_input};
 
 use self::access::collect_access;
 use self::crate_path::resolve;
-use self::generate::build_checks;
+use self::generate::{Target, build_checks};
 use self::ident::canonical;
 use self::parse::rules as parse_rules;
 use self::types::field_kind;
@@ -98,7 +98,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
             if context.active() {
                 let error_start = errors.len();
                 let mut valid = validator.__valid(#type_name, &mut errors, &field_kind);
-                #check(self, &mut valid).await;
+                let (): () = #check(self, &mut valid).await;
                 valid.finish()?;
                 validator.__retain_selected_struct_errors(
                     &mut errors,
@@ -133,11 +133,13 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         let mut spec_index = 0;
         let field_checks = build_checks(
             rules,
-            quote!(&self.#field_ident),
-            target.clone(),
-            target,
-            &field.ty,
-            false,
+            Target {
+                value: quote!(&self.#field_ident),
+                execute: target.clone(),
+                preflight: target,
+                ty: &field.ty,
+                type_only: false,
+            },
             &mut spec_index,
             &crate_path,
         )?;

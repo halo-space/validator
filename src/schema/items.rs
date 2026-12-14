@@ -1,4 +1,5 @@
 use serde_json::Value as JsonValue;
+use std::sync::OnceLock;
 
 use crate::Error;
 use crate::core::{ItemVisitor, Items as CoreItems, Value as CoreValue};
@@ -13,35 +14,24 @@ pub(super) enum Projected {
     Invalid,
 }
 
-enum Item<'a> {
-    Object {
-        raw: &'a serde_json::Map<String, JsonValue>,
-        access: Object<'a>,
-    },
-    Invalid,
-}
-
 pub(super) struct Collection<'a> {
-    values: Vec<Item<'a>>,
+    values: &'a [JsonValue],
     scope: &'a Scope,
+    // Only rules such as unique(field) need all objects simultaneously.
+    objects: OnceLock<Vec<Option<Object<'a>>>>,
 }
 
 impl<'a> Collection<'a> {
     pub(super) fn new(values: &'a [JsonValue], scope: &'a Scope) -> Self {
-        let values = values
-            .iter()
-            .map(|value| {
-                if let Some(object) = value.as_object() {
-                    Item::Object {
-                        raw: object,
-                        access: Object::new(scope, object),
-                    }
-                } else {
-                    Item::Invalid
-                }
-            })
-            .collect();
-        Self { values, scope }
+        Self {
+            values,
+            scope,
+            objects: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn cached(&self, index: usize) -> Option<&Object<'a>> {
+        self.objects.get()?.get(index)?.as_ref()
     }
 }
 
@@ -60,10 +50,15 @@ impl CoreItems for Collection<'_> {
             )));
         }
 
-        for item in &self.values {
-            let (raw, access) = match item {
-                Item::Invalid => continue,
-                Item::Object { raw, access } => (raw, access),
+        let objects = self.objects.get_or_init(|| {
+            self.values
+                .iter()
+                .map(|value| value.as_object().map(|raw| Object::new(self.scope, raw)))
+                .collect()
+        });
+        for (value, access) in self.values.iter().zip(objects) {
+            let (Some(raw), Some(access)) = (value.as_object(), access) else {
+                continue;
             };
             let mut malformed = false;
             for field in fields {

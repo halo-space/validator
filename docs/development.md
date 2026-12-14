@@ -6,23 +6,17 @@
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
-cargo test --all-targets --all-features
-cargo bench --bench validation
-cargo package --manifest-path derive/Cargo.toml --allow-dirty
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
+cargo test --locked --workspace --all-targets --all-features
+cargo bench --locked --bench validation
+cargo package --locked --workspace --allow-dirty
+python3 .github/scripts/consumer.py
 ```
 
-The benchmark suite uses equivalent derive and Schema models. It measures
-successful and failed derive, direct value, Schema map, and `check_serde`
-execution; selective validation; warm and cold compilation paths; and
-collection dive and compound unique projection at 10, 100, and 1,000 elements.
-Use `cargo bench --bench validation -- --quick` for a short local verification
-run.
+The benchmarks cover single values, aliases, nested structs, a 64-item dive, 1,024-object schemas with and without uniqueness checks, and 32 tasks sharing a validator for 32 calls each. Every run checks the result. For a short run use `cargo bench --bench validation -- --quick`.
 
-The project publishes both `halo-validator` and `halo-validator-derive` to crates.io.
-Before publishing, package and inspect the derive crate first, then the root
-crate.
+After packaging, the consumer script uses Python 3.11 or later to compile and run complete English and Chinese examples and compile standalone type declarations in a temporary crate. Fragments that depend on application context are excluded.
 
 ## Examples
 

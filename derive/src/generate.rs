@@ -1,19 +1,31 @@
+use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::Type;
 
 use super::model::{DiveAttr, GeneratedChecks, ParamAttr, RuleAttr};
 use super::types::{collection_item, collection_kind, is_option, map_key, map_value};
 
+pub(super) struct Target<'a> {
+    pub value: TokenStream,
+    pub execute: TokenStream,
+    pub preflight: TokenStream,
+    pub ty: &'a Type,
+    pub type_only: bool,
+}
+
 pub(super) fn build_checks(
     rules: Vec<RuleAttr>,
-    value: proc_macro2::TokenStream,
-    target: proc_macro2::TokenStream,
-    preflight_target: proc_macro2::TokenStream,
-    value_type: &Type,
-    type_only: bool,
+    input: Target<'_>,
     spec_index: &mut usize,
-    crate_path: &proc_macro2::TokenStream,
+    crate_path: &TokenStream,
 ) -> syn::Result<GeneratedChecks> {
+    let Target {
+        value,
+        execute: target,
+        preflight: preflight_target,
+        ty: value_type,
+        type_only,
+    } = input;
     let has_nested = rules.iter().any(|rule| matches!(rule, RuleAttr::Nested));
     let is_option = is_option(value_type);
     let is_nested_option = has_nested && is_option;
@@ -251,11 +263,13 @@ pub(super) fn build_checks(
                     })?;
                     let element_checks = build_checks(
                         rules,
-                        quote!(item),
-                        quote!(item_target.clone()),
-                        quote!((#preflight_target).index(0)),
-                        item_type,
-                        true,
+                        Target {
+                            value: quote!(item),
+                            execute: quote!(item_target.clone()),
+                            preflight: quote!((#preflight_target).index(0)),
+                            ty: item_type,
+                            type_only: true,
+                        },
                         spec_index,
                         crate_path,
                     )?;
@@ -284,21 +298,25 @@ pub(super) fn build_checks(
                     let value_type = map_value(value_type).expect("map key and value coexist");
                     let key_checks = build_checks(
                         keys,
-                        quote!(key),
-                        quote!(entry_target.clone()),
-                        quote!((#preflight_target).clone()),
-                        key_type,
-                        true,
+                        Target {
+                            value: quote!(key),
+                            execute: quote!(entry_target.clone()),
+                            preflight: quote!((#preflight_target).clone()),
+                            ty: key_type,
+                            type_only: true,
+                        },
                         spec_index,
                         crate_path,
                     )?;
                     let value_checks = build_checks(
                         values,
-                        quote!(value),
-                        quote!(entry_target.clone()),
-                        quote!((#preflight_target).clone()),
-                        value_type,
-                        true,
+                        Target {
+                            value: quote!(value),
+                            execute: quote!(entry_target.clone()),
+                            preflight: quote!((#preflight_target).clone()),
+                            ty: value_type,
+                            type_only: true,
+                        },
                         spec_index,
                         crate_path,
                     )?;

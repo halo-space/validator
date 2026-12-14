@@ -1,11 +1,45 @@
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::Mutex;
 
 pub(crate) const CAPACITY: usize = 256;
 
+/// A hit and its LRU promotion share one short critical section.
+/// Parsing and compilation always happen outside the lock.
 #[derive(Debug)]
-pub(crate) struct Cache<K, V> {
+pub(crate) struct Cache<K, V>(Mutex<Entries<K, V>>);
+
+impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self(Mutex::new(Entries::new(capacity)))
+    }
+
+    pub(crate) fn get<Q>(&self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Eq + Hash + ?Sized,
+    {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned()
+    }
+
+    /// Another thread may have populated this key while the caller was compiling.
+    pub(crate) fn insert(&self, key: K, value: V) -> V {
+        let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = entries.get(&key) {
+            return existing.clone();
+        }
+        entries.insert(key, value.clone());
+        value
+    }
+}
+
+#[derive(Debug)]
+struct Entries<K, V> {
     capacity: usize,
     values: HashMap<K, usize>,
     entries: Vec<Option<Entry<K, V>>>,
@@ -22,7 +56,7 @@ struct Entry<K, V> {
     next: Option<usize>,
 }
 
-impl<K, V> Cache<K, V>
+impl<K, V> Entries<K, V>
 where
     K: Clone + Eq + Hash,
 {
@@ -37,39 +71,18 @@ where
         }
     }
 
-    pub(crate) fn get<Q>(&self, key: &Q) -> Option<&V>
+    fn get<Q>(&mut self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
         Q: Eq + Hash + ?Sized,
     {
-        self.values
-            .get(key)
-            .and_then(|index| self.entries.get(*index))
-            .and_then(Option::as_ref)
-            .map(|entry| &entry.value)
+        let index = *self.values.get(key)?;
+        self.move_to_tail(index);
+        self.entries[index].as_ref().map(|entry| &entry.value)
     }
 
-    pub(crate) fn touch<Q>(&mut self, key: &Q)
-    where
-        K: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
-    {
-        if let Some(index) = self.values.get(key).copied() {
-            self.move_to_tail(index);
-        }
-    }
-
-    pub(crate) fn insert(&mut self, key: K, value: V) {
+    fn insert(&mut self, key: K, value: V) {
         if self.capacity == 0 {
-            return;
-        }
-
-        if let Some(index) = self.values.get(&key).copied() {
-            self.entries[index]
-                .as_mut()
-                .expect("cache index must reference an entry")
-                .value = value;
-            self.touch(&key);
             return;
         }
 
@@ -97,11 +110,6 @@ where
         }
         self.tail = Some(index);
         self.values.insert(key, index);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.values.len()
     }
 
     fn move_to_tail(&mut self, index: usize) {
@@ -172,36 +180,36 @@ mod tests {
 
     #[test]
     fn evicts_least_recently_used_entry_at_capacity() {
-        let mut cache = Cache::new(2);
+        let cache = Cache::new(2);
         cache.insert("first", 1);
         cache.insert("second", 2);
-        cache.touch(&"first");
+        assert_eq!(cache.get(&"first"), Some(1));
         cache.insert("third", 3);
 
-        assert_eq!(cache.len(), 2);
-        assert_eq!(cache.get(&"first"), Some(&1));
+        assert_eq!(cache.0.lock().unwrap().values.len(), 2);
+        assert_eq!(cache.get(&"first"), Some(1));
         assert_eq!(cache.get(&"second"), None);
-        assert_eq!(cache.get(&"third"), Some(&3));
+        assert_eq!(cache.get(&"third"), Some(3));
     }
 
     #[test]
-    fn updating_an_entry_keeps_it_most_recent() {
-        let mut cache = Cache::new(2);
+    fn racing_inserts_reuse_the_first_result() {
+        let cache = Cache::new(2);
         cache.insert("first", 1);
         cache.insert("second", 2);
-        cache.insert("first", 3);
+        assert_eq!(cache.insert("first", 3), 1);
         cache.insert("third", 4);
 
-        assert_eq!(cache.get(&"first"), Some(&3));
+        assert_eq!(cache.get(&"first"), Some(1));
         assert_eq!(cache.get(&"second"), None);
     }
 
     #[test]
     fn zero_capacity_never_stores_entries() {
-        let mut cache = Cache::new(0);
+        let cache = Cache::new(0);
         cache.insert("first", 1);
 
-        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.0.lock().unwrap().values.len(), 0);
         assert_eq!(cache.get(&"first"), None);
     }
 }

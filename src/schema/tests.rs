@@ -12,11 +12,11 @@ fields:
     .unwrap();
     let cloned = schema.clone();
 
-    assert_eq!(schema.id(), cloned.id());
+    assert_eq!(schema, cloned);
 }
 
 #[test]
-fn equivalent_schemas_share_identity_for_compilation_cache_reuse() {
+fn equivalent_schemas_share_content_identity() {
     let first = Schema::from_json(r#"{"fields":{"title":{"type":"string"}}}"#).unwrap();
     let second = Schema::from_yaml(
         r#"
@@ -27,7 +27,7 @@ fields:
     )
     .unwrap();
 
-    assert_eq!(first.id(), second.id());
+    assert_eq!(first, second);
 }
 
 #[test]

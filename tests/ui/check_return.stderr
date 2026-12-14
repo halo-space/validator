@@ -1,0 +1,18 @@
+error[E0308]: mismatched types
+ --> tests/ui/check_return.rs:3:10
+  |
+3 | #[derive(Validate)]
+  |          ^^^^^^^^ expected `()`, found `bool`
+
+error[E0308]: mismatched types
+  --> tests/ui/check_return.rs:13:10
+   |
+13 | #[derive(Validate)]
+   |          ^^^^^^^^ expected `()`, found `Result<(), Error>`
+   |
+   = note: expected unit type `()`
+                   found enum `Result<(), halo::validator::Error>`
+help: use the `?` operator to extract the `Result<(), halo::validator::Error>` value, propagating a `Result::Err` value to the caller
+   |
+13 | #[derive(Validate?)]
+   |                  +

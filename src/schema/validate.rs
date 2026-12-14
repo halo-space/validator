@@ -18,10 +18,9 @@ pub(super) fn validate_fields<'a>(
     errors: &'a mut Vec<FieldError>,
     parent: &'a str,
     scope: &'a Scope,
-    object: &'a serde_json::Map<String, JsonValue>,
+    access: &'a Object<'a>,
 ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
     Box::pin(async move {
-        let access = Object::new(scope, object);
         for (name, field) in &scope.fields {
             let target = FieldTarget::schema_field(parent, name);
             let value = access
@@ -31,7 +30,7 @@ pub(super) fn validate_fields<'a>(
             if value.is_none() {
                 field
                     .group
-                    .execute_with_fields(errors, target, value, context, &access)
+                    .execute_with_fields(errors, target, value, context, access)
                     .await?;
                 continue;
             }
@@ -61,7 +60,7 @@ pub(super) fn validate_fields<'a>(
                     Fields::Absent => {
                         field
                             .group
-                            .execute_with_fields(errors, target.clone(), value, context, &access)
+                            .execute_with_fields(errors, target.clone(), value, context, access)
                             .await?;
                     }
                     Fields::Declared(children) => {
@@ -73,25 +72,34 @@ pub(super) fn validate_fields<'a>(
                                 target.clone(),
                                 value,
                                 context,
-                                &access,
+                                access,
                                 &items,
                             )
                             .await?;
-                        validate_array_fields(context, errors, parent, name, children, values)
-                            .await?;
+                        validate_array_fields(
+                            context, errors, parent, name, children, values, &items,
+                        )
+                        .await?;
                     }
                 }
             } else {
                 field
                     .group
-                    .execute_with_fields(errors, target.clone(), value, context, &access)
+                    .execute_with_fields(errors, target.clone(), value, context, access)
                     .await?;
 
                 if let Fields::Declared(children) = &field.children
                     && let Some(object) = raw.as_object()
                 {
                     let parent = namespace(parent, name);
-                    validate_fields(context, errors, &parent, children, object).await?;
+                    validate_fields(
+                        context,
+                        errors,
+                        &parent,
+                        children,
+                        &Object::new(children, object),
+                    )
+                    .await?;
                 }
             }
         }
@@ -132,6 +140,7 @@ fn validate_array_fields<'a>(
     name: &'a str,
     scope: &'a Scope,
     values: &'a [JsonValue],
+    items: &'a Collection<'a>,
 ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
     Box::pin(async move {
         let array = namespace(parent, name);
@@ -149,7 +158,15 @@ fn validate_array_fields<'a>(
                 continue;
             };
 
-            validate_fields(context, errors, &format!("{array}[{index}]"), scope, object).await?;
+            let local;
+            let access = match items.cached(index) {
+                Some(existing) => existing,
+                None => {
+                    local = Object::new(scope, object);
+                    &local
+                }
+            };
+            validate_fields(context, errors, &format!("{array}[{index}]"), scope, access).await?;
         }
 
         Ok(())

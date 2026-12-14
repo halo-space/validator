@@ -24,7 +24,7 @@
 | `InvalidData` | 序列化或 locale 资源解析失败。 |
 
 ```rust
-let error = Validator::new().validate(&value).unwrap_err();
+let error = Validator::new().validate(&value).await.unwrap_err();
 
 for field in error.fields().unwrap_or_default() {
     println!(

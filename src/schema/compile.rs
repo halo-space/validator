@@ -46,7 +46,8 @@ impl Tree {
             return Ok(());
         };
 
-        validate_fields(context, errors, "", &self.root, object).await
+        let access = super::access::Object::new(&self.root, object);
+        validate_fields(context, errors, "", &self.root, &access).await
     }
 }
 

@@ -19,6 +19,8 @@
 - Network: `url`, `uri`, `http`, `https`, `ip`, `ipv4`, `ipv6`, `cidr`, `cidrv4`, `cidrv6`, `hostname`, `hostname_port`, `hostname_rfc1123`, `fqdn`, `port`, `uuid`, `uuid3`, `uuid4`, `uuid5`, `uuid_rfc4122`, `uuid3_rfc4122`, `uuid4_rfc4122`, `uuid5_rfc4122`, `ulid`, `tcp4`, `tcp6`, `tcp`, `udp4`, `udp6`, `udp`
 - Alias: `iscolor`
 
+原生布尔值、JSON 和 Schema 共用布尔语义。`false` 和 `true` 都满足 `required`，只有 `false` 是默认值并会被 `omitempty` 跳过。缺失字段和 `null` 不满足 `required`。跨字段存在性检查同样遵循此约定。
+
 ## 参数签名
 
 规则参数采用严格模式：同一条规则不能混用位置参数和命名参数，未知参数名会被拒绝，

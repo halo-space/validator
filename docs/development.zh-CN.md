@@ -6,19 +6,17 @@
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
-cargo test --all-targets --all-features
-cargo bench --bench validation
-cargo package --manifest-path derive/Cargo.toml --allow-dirty
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
+cargo test --locked --workspace --all-targets --all-features
+cargo bench --locked --bench validation
+cargo package --locked --workspace --allow-dirty
+python3 .github/scripts/consumer.py
 ```
 
-benchmark 使用等价的 derive 和 Schema 模型，覆盖 derive、direct value、
-Schema map 和 `check_serde` 的成功/失败路径、选择性校验、冷/热编译路径，
-以及 10、100、1,000 个元素下的集合 dive 和 compound unique 投影。
-本地快速检查可以运行 `cargo bench --bench validation -- --quick`。
+基准覆盖单值、别名、嵌套结构体、64 项 dive、1,024 项 Schema 对象数组（含普通校验和 unique），以及 32 个任务各校验 32 次的共享缓存场景。每次执行都会检查结果。可用 `cargo bench --bench validation -- --quick` 快速检查。
 
-项目同时发布 `halo-validator` 和 `halo-validator-derive` 两个 crates.io 包，Rust 导入名为 `halo`。发布前应先打包并检查 derive 包，再检查根包。
+打包后，消费者脚本使用 Python 3.11 及以上版本，在临时项目中编译并运行中英文文档的完整示例，同时编译独立类型声明。依赖上下文的代码片段不单独运行。
 
 ## 示例
 
