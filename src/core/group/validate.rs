@@ -130,7 +130,9 @@ impl Group {
 
         match value {
             Some(value) => self.params(target, value, context, scope),
-            None => self.params(target, &TypeValue { kind: Kind::Other }, context, scope),
+            // An empty dynamic collection has no concrete element type yet.
+            // As in schema preflight, defer kind-specific checks to actual data.
+            None => self.params(target, &TypeValue { kind: Kind::Option }, context, scope),
         }
     }
 
@@ -146,7 +148,7 @@ impl Group {
             Check::Rule {
                 params, handler, ..
             } => Self::with_field(target, value, context, params, scope, |field| {
-                handler.validate_params(field)
+                handler.runner().validate_params(field)
             }),
             Check::Alias { group, .. } => group.params(target, value, context, scope),
             Check::OmitEmpty => Ok(()),

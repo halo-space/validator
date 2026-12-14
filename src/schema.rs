@@ -1,8 +1,10 @@
 mod access;
 mod compile;
 mod items;
+mod json;
 mod parser;
 mod path;
+pub(crate) mod serialize;
 mod validate;
 mod value;
 
@@ -61,12 +63,10 @@ impl Schema {
         Self::from_value(value)
     }
 
-    /// Parses a schema from JSON text.
+    /// Parses a schema from JSON text, rejecting duplicate keys at any depth.
     pub fn from_json(json: impl AsRef<str>) -> Result<Self, Error> {
-        let value = serde_json::from_str::<JsonValue>(json.as_ref()).map_err(|error| {
-            Error::InvalidSchema {
-                reason: error.to_string(),
-            }
+        let value = json::parse(json.as_ref()).map_err(|error| Error::InvalidSchema {
+            reason: error.to_string(),
         })?;
 
         Self::from_value(value)

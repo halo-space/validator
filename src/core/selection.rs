@@ -77,6 +77,19 @@ impl Fields {
         }
     }
 
+    pub(crate) fn visit_missing(&self, parent: &str, declares: fn(&str) -> bool) {
+        for field in &self.values {
+            if field
+                .path
+                .strip_prefix(parent)
+                .and_then(|tail| tail.strip_prefix('.'))
+                .is_some_and(declares)
+            {
+                field.matched.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     fn visit(&self, path: &str) {
         for field in &self.values {
             if path == field.path || descendant(path, &field.path) {

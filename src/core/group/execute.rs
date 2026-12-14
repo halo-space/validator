@@ -1,6 +1,4 @@
-use crate::core::{
-    Access, Context, Error, Field, FieldError, FieldParts, Items, Params, Runner, Value,
-};
+use crate::core::{Access, Context, Error, Field, FieldError, FieldParts, Items, Params, Value};
 use crate::field_error;
 use crate::target::FieldTarget;
 
@@ -171,14 +169,7 @@ impl Group {
                 handler,
             } => {
                 if !self
-                    .rule_passes(
-                        target,
-                        value,
-                        exec.context,
-                        params,
-                        handler.as_ref(),
-                        exec.scope,
-                    )
+                    .rule_passes(target, value, exec.context, params, handler, exec.scope)
                     .await?
                 {
                     errors.push(field_error(
@@ -225,14 +216,7 @@ impl Group {
                 handler,
             } => Ok(
                 if self
-                    .rule_passes(
-                        target,
-                        value,
-                        exec.context,
-                        params,
-                        handler.as_ref(),
-                        exec.scope,
-                    )
+                    .rule_passes(target, value, exec.context, params, handler, exec.scope)
                     .await?
                 {
                     CheckOutput::Pass
@@ -262,19 +246,16 @@ impl Group {
         value: &V,
         context: &Context<'_>,
         params: &Params,
-        handler: &dyn Runner,
+        handler: &crate::rules::Handler,
         scope: Scope<'_>,
     ) -> Result<bool, Error> {
-        if value.is_none() && !handler.validates_none() {
+        if value.is_none() && !handler.runner().validates_none() {
             return Ok(true);
         }
 
         let field = Field::for_validation(
             FieldParts {
-                namespace: &target.namespace,
-                struct_namespace: &target.struct_namespace,
-                field: target.target.field_name.as_ref(),
-                struct_field: target.target.struct_field_name.as_ref(),
+                meta: target,
                 params,
                 value,
             },
@@ -298,10 +279,7 @@ impl Group {
     {
         let field = Field::for_validation(
             FieldParts {
-                namespace: &target.namespace,
-                struct_namespace: &target.struct_namespace,
-                field: target.target.field_name.as_ref(),
-                struct_field: target.target.struct_field_name.as_ref(),
+                meta: target,
                 params,
                 value,
             },

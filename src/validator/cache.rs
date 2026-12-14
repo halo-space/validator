@@ -39,11 +39,21 @@ impl Validator {
             self.metrics.hit_schema();
             return Ok(Arc::clone(tree));
         }
+        if self.config.cache.schema == 0 {
+            self.metrics.miss_schema();
+            return schema.compile(&self.config.registry).map(Arc::new);
+        }
+        // Serialize cold compilation only. A failed compilation leaves the cell empty.
+        let _guard = self
+            .schema_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(tree) = self.schema_cache.get() {
+            self.metrics.hit_schema();
+            return Ok(Arc::clone(tree));
+        }
         self.metrics.miss_schema();
         let tree = Arc::new(schema.compile(&self.config.registry)?);
-        if self.config.cache.schema == 0 {
-            return Ok(tree);
-        }
         Ok(Arc::clone(self.schema_cache.get_or_init(|| tree)))
     }
 
@@ -54,11 +64,11 @@ impl Validator {
             return Ok(group);
         }
         self.metrics.miss_spec();
-        let group = Arc::new(if items {
-            Group::compile_spec_with_items(&key.spec, &self.config.registry)?
-        } else {
-            Group::compile_spec(&key.spec, &self.config.registry)?
-        });
+        let group = Arc::new(Group::compile_spec(
+            &key.spec,
+            &self.config.registry,
+            items,
+        )?);
         Ok(self.spec_cache.insert(key, group))
     }
 }

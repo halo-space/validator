@@ -21,6 +21,8 @@
 
 原生布尔值、JSON 和 Schema 共用布尔语义。`false` 和 `true` 都满足 `required`，只有 `false` 是默认值并会被 `omitempty` 跳过。缺失字段和 `null` 不满足 `required`。跨字段存在性检查同样遵循此约定。
 
+`omitempty` 在表达式、别名和 Schema 中都不接受参数。`datetime` 的日期、时间和时区各分量均要求 ASCII 数字，正负号只能出现在时区偏移开头。
+
 ## 参数签名
 
 规则参数采用严格模式：同一条规则不能混用位置参数和命名参数，未知参数名会被拒绝，

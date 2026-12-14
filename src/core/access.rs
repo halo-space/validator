@@ -5,11 +5,20 @@ use super::{Error, Kind, Value};
 pub struct FieldRef<'a> {
     name: &'a str,
     value: &'a dyn Value,
+    declared: Option<Kind>,
 }
 
 impl<'a> FieldRef<'a> {
     pub fn new<V: Value + 'a>(name: &'a str, value: &'a V) -> Self {
-        Self { name, value }
+        Self {
+            name,
+            value,
+            declared: V::declared_kind(),
+        }
+    }
+
+    pub(crate) fn kind(&self) -> Kind {
+        self.declared.unwrap_or_else(|| self.value.kind())
     }
 
     pub fn name(&self) -> &str {

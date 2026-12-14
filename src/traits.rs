@@ -11,6 +11,9 @@ pub trait Validate: Sync {
 #[allow(missing_docs)]
 pub trait Selective: Sync {
     #[doc(hidden)]
+    fn __declares(path: &str) -> bool;
+
+    #[doc(hidden)]
     fn __validate_with_context(
         &self,
         validator: &Validator,

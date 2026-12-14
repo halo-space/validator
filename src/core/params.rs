@@ -1,5 +1,43 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{Arc, OnceLock};
+
+// The same compiled rule can be evaluated against several numeric kinds.
+// Keep exact integer and float representations independent.
+pub(crate) struct Limits {
+    pub(crate) signed: Option<i128>,
+    pub(crate) unsigned: Option<u128>,
+    pub(crate) single: Option<f32>,
+    pub(crate) double: Option<f64>,
+}
+
+#[derive(Clone)]
+struct Bound {
+    value: Param,
+    limits: OnceLock<Arc<Limits>>,
+}
+
+impl Bound {
+    fn new(value: Param) -> Self {
+        Self {
+            value,
+            limits: OnceLock::new(),
+        }
+    }
+}
+
+impl fmt::Debug for Bound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.value.fmt(f)
+    }
+}
+
+impl PartialEq for Bound {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+impl Eq for Bound {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 /// A bound validation parameter.
@@ -33,7 +71,7 @@ impl fmt::Display for Param {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 /// Parameters bound and validated against a rule [`crate::Signature`].
 pub struct Params {
-    values: BTreeMap<String, Param>,
+    values: BTreeMap<String, Bound>,
 }
 
 impl Params {
@@ -44,22 +82,40 @@ impl Params {
 
     /// Inserts one text parameter.
     pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) {
-        self.values.insert(name.into(), Param::Text(value.into()));
+        self.values
+            .insert(name.into(), Bound::new(Param::Text(value.into())));
     }
 
     /// Inserts one list parameter.
     pub fn insert_list(&mut self, name: impl Into<String>, values: Vec<String>) {
-        self.values.insert(name.into(), Param::List(values));
+        self.values
+            .insert(name.into(), Bound::new(Param::List(values)));
     }
 
     /// Inserts one name/value-pairs parameter.
     pub fn insert_pairs(&mut self, name: impl Into<String>, values: Vec<(String, String)>) {
-        self.values.insert(name.into(), Param::Pairs(values));
+        self.values
+            .insert(name.into(), Bound::new(Param::Pairs(values)));
+    }
+
+    pub(crate) fn limits(&self, name: &str) -> Option<&Limits> {
+        let bound = self.values.get(name)?;
+        let Param::Text(text) = &bound.value else {
+            return None;
+        };
+        Some(bound.limits.get_or_init(|| {
+            Arc::new(Limits {
+                signed: text.parse().ok(),
+                unsigned: text.parse().ok(),
+                single: text.parse().ok(),
+                double: text.parse().ok(),
+            })
+        }))
     }
 
     /// Returns a text parameter by name.
     pub fn text(&self, name: &str) -> Option<&str> {
-        match self.values.get(name) {
+        match self.values.get(name).map(|bound| &bound.value) {
             Some(Param::Text(value)) => Some(value),
             Some(Param::List(_) | Param::Pairs(_)) | None => None,
         }
@@ -67,7 +123,7 @@ impl Params {
 
     /// Returns a list parameter by name.
     pub fn list(&self, name: &str) -> Option<&[String]> {
-        match self.values.get(name) {
+        match self.values.get(name).map(|bound| &bound.value) {
             Some(Param::List(values)) => Some(values),
             Some(Param::Text(_) | Param::Pairs(_)) | None => None,
         }
@@ -75,7 +131,7 @@ impl Params {
 
     /// Returns a pairs parameter by name.
     pub fn pairs(&self, name: &str) -> Option<&[(String, String)]> {
-        match self.values.get(name) {
+        match self.values.get(name).map(|bound| &bound.value) {
             Some(Param::Pairs(values)) => Some(values),
             Some(Param::Text(_) | Param::List(_)) | None => None,
         }
@@ -90,6 +146,6 @@ impl Params {
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Param)> {
         self.values
             .iter()
-            .map(|(name, value)| (name.as_str(), value))
+            .map(|(name, value)| (name.as_str(), &value.value))
     }
 }

@@ -1,5 +1,5 @@
 use crate::core::{Error, Registry};
-use crate::{Field, Kind, Rule, Signature, Value};
+use crate::{Field, FloatKind, Kind, Rule, Signature, Value};
 
 #[derive(Clone, Copy, Debug)]
 enum Condition {
@@ -113,7 +113,7 @@ fn fields<'a>(field: &'a Field<'a>) -> impl Iterator<Item = Option<&'a dyn Value
 
 fn validate_conditions(field: &Field<'_>, condition: Condition) -> Result<(), Error> {
     for (name, expected) in field.params().pairs("conditions").into_iter().flatten() {
-        validate_expected(condition, name, field.sibling(name), expected)?;
+        validate_expected(condition, name, field.sibling_kind(name), expected)?;
     }
     Ok(())
 }
@@ -143,12 +143,12 @@ fn matches_value(
     value: Option<&dyn Value>,
     expected: &str,
 ) -> Result<bool, Error> {
-    validate_expected(condition, name, value, expected)?;
+    validate_expected(condition, name, value.map(Value::kind), expected)?;
     let Some(value) = value else {
         return Ok(false);
     };
-    if value.is_none() {
-        return Ok(expected == "null");
+    if expected == "null" || value.is_none() {
+        return Ok(value.is_none() && expected == "null");
     }
 
     Ok(match value.kind() {
@@ -162,9 +162,9 @@ fn matches_value(
         Kind::Uint(_) => expected
             .parse::<u128>()
             .is_ok_and(|expected| value.uint() == Some(expected)),
-        Kind::Float(_) => expected
-            .parse::<f64>()
-            .is_ok_and(|expected| value.float() == Some(expected)),
+        Kind::Float(precision) => {
+            decimal(precision, expected).is_ok_and(|expected| value.float() == Some(expected))
+        }
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => expected
             .parse::<usize>()
             .is_ok_and(|expected| value.len() == Some(expected)),
@@ -172,25 +172,34 @@ fn matches_value(
     })
 }
 
+fn decimal(precision: FloatKind, text: &str) -> Result<f64, std::num::ParseFloatError> {
+    match precision {
+        FloatKind::F32 => text.parse::<f32>().map(f64::from),
+        FloatKind::F64 => text.parse(),
+    }
+}
+
 fn validate_expected(
     condition: Condition,
     name: &str,
-    value: Option<&dyn Value>,
+    kind: Option<Kind>,
     expected: &str,
 ) -> Result<(), Error> {
     if expected == "null" {
         return Ok(());
     }
 
-    let Some(value) = value else {
+    let Some(kind) = kind else {
         return Ok(());
     };
-    let expected_type = match value.kind() {
+    let expected_type = match kind {
         Kind::String | Kind::Time | Kind::Option | Kind::Other => return Ok(()),
         Kind::Bool => expected.parse::<bool>().map(|_| ()).map_err(|_| "boolean"),
         Kind::Int(_) => expected.parse::<i128>().map(|_| ()).map_err(|_| "int"),
         Kind::Uint(_) => expected.parse::<u128>().map(|_| ()).map_err(|_| "uint"),
-        Kind::Float(_) => expected.parse::<f64>().map(|_| ()).map_err(|_| "float"),
+        Kind::Float(precision) => decimal(precision, expected)
+            .map(|_| ())
+            .map_err(|_| "float"),
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => expected
             .parse::<usize>()
             .map(|_| ())

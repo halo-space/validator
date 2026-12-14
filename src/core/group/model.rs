@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use crate::core::{Access, Context, Items, Kind, Namespace, Params, Runner, Value};
-use crate::target::{FieldTarget, namespace_for};
+use crate::core::{Access, Context, Items, Kind, Namespace, Params, Value};
+use crate::target::FieldTarget;
 
 pub(super) struct Execution<'a, 'b, 'c> {
     pub(super) context: &'a Context<'c>,
@@ -9,21 +9,18 @@ pub(super) struct Execution<'a, 'b, 'c> {
     pub(super) scope: Scope<'b>,
 }
 
-pub(super) struct FieldMeta<'a> {
-    pub(super) target: FieldTarget<'a>,
-    pub(super) namespace: Namespace,
-    pub(super) struct_namespace: Namespace,
+pub(crate) struct FieldMeta<'a> {
+    pub(crate) target: FieldTarget<'a>,
+    pub(crate) namespace: OnceLock<Namespace>,
+    pub(crate) struct_namespace: OnceLock<Namespace>,
 }
 
 impl<'a> FieldMeta<'a> {
     pub(super) fn new(target: FieldTarget<'a>) -> Self {
-        let namespace = Namespace::new(namespace_for(&target.type_name, &target.field_name));
-        let struct_namespace =
-            Namespace::new(namespace_for(&target.type_name, &target.struct_field_name));
         Self {
             target,
-            namespace,
-            struct_namespace,
+            namespace: OnceLock::new(),
+            struct_namespace: OnceLock::new(),
         }
     }
 }
@@ -50,7 +47,7 @@ pub(super) enum Check {
     Rule {
         name: String,
         params: Params,
-        handler: Arc<dyn Runner>,
+        handler: crate::rules::Handler,
     },
     Alias {
         name: String,

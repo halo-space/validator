@@ -20,12 +20,22 @@ fn valid(value: &str) -> bool {
     valid_date(date) && valid_time_with_offset(time)
 }
 
-fn valid_date(value: &str) -> bool {
-    let parts = value.split('-').collect::<Vec<_>>();
-    if parts.len() != 3 {
-        return false;
+fn digits<const N: usize>(value: &str, separator: char) -> Option<[&str; N]> {
+    let mut parts = value.split(separator);
+    let mut result = [""; N];
+    for part in &mut result {
+        *part = parts.next()?;
+        if !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
     }
+    parts.next().is_none().then_some(result)
+}
 
+fn valid_date(value: &str) -> bool {
+    let Some(parts) = digits::<3>(value, '-') else {
+        return false;
+    };
     let Ok(year) = parts[0].parse::<u16>() else {
         return false;
     };
@@ -70,11 +80,9 @@ fn valid_time(value: &str) -> bool {
         Some((main, fraction)) => (main, Some(fraction)),
         None => (value, None),
     };
-    let parts = main.split(':').collect::<Vec<_>>();
-    if parts.len() != 3 {
+    let Some(parts) = digits::<3>(main, ':') else {
         return false;
-    }
-
+    };
     let Ok(hour) = parts[0].parse::<u8>() else {
         return false;
     };
@@ -104,11 +112,12 @@ fn valid_offset(value: &str) -> bool {
         return false;
     }
 
-    let parts = value[1..].split(':').collect::<Vec<_>>();
-    if parts.len() != 2 || parts[0].len() != 2 || parts[1].len() != 2 {
+    let Some(parts) = digits::<2>(&value[1..], ':') else {
+        return false;
+    };
+    if parts[0].len() != 2 || parts[1].len() != 2 {
         return false;
     }
-
     let Ok(hour) = parts[0].parse::<u8>() else {
         return false;
     };

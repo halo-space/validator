@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as JsonValue;
 
-use crate::core::{Context, Entry, Expr, Group, Registry, Spec};
+use crate::core::{Context, Group, Registry, Signature};
 use crate::target::FieldTarget;
 use crate::{Error, FieldError, Params, Value, field_error};
 
@@ -20,6 +20,7 @@ impl Tree {
         fields: &BTreeMap<String, FieldDef>,
         registry: &Registry,
     ) -> Result<Self, Error> {
+        super::path::ensure_distinct(fields)?;
         let tree = Self {
             root: Scope::compile(fields, registry)?,
         };
@@ -143,20 +144,22 @@ impl Node {
             None
         };
         let mut item_paths = BTreeMap::new();
-        ensure_field_targets(
+        let group = Group::compile_with_fields(
             &field.exprs,
-            siblings,
-            item_fields,
             registry,
-            &mut Vec::new(),
-            paths,
-            &mut item_paths,
+            item_fields.is_some(),
+            |name, signature, params| {
+                ensure_field_target(
+                    name,
+                    signature,
+                    params,
+                    siblings,
+                    item_fields,
+                    paths,
+                    &mut item_paths,
+                )
+            },
         )?;
-        let group = if item_fields.is_some() {
-            Group::compile_with_fields_and_items(&field.exprs, registry)?
-        } else {
-            Group::compile_with_fields(&field.exprs, registry)?
-        };
         let children = match &field.fields {
             Fields::Absent => Fields::Absent,
             Fields::Declared(fields) => {
@@ -172,135 +175,51 @@ impl Node {
     }
 }
 
-fn ensure_field_targets(
-    exprs: &[Expr],
-    fields: &BTreeMap<String, FieldDef>,
-    item_fields: Option<&BTreeMap<String, FieldDef>>,
-    registry: &Registry,
-    aliases: &mut Vec<String>,
-    paths: &mut BTreeMap<String, Path>,
-    item_paths: &mut BTreeMap<String, Path>,
-) -> Result<(), Error> {
-    for expr in exprs {
-        if let Some(spec) = expr.single() {
-            ensure_field_target(
-                spec,
-                fields,
-                item_fields,
-                registry,
-                aliases,
-                paths,
-                item_paths,
-            )?;
-            continue;
-        }
-
-        if let Some(alternatives) = expr.alternatives() {
-            for spec in alternatives {
-                ensure_field_target(
-                    spec,
-                    fields,
-                    item_fields,
-                    registry,
-                    aliases,
-                    paths,
-                    item_paths,
-                )?;
-            }
-        }
-    }
-
-    Ok(())
-}
-
 fn ensure_field_target(
-    spec: &Spec,
+    name: &str,
+    signature: &Signature,
+    params: &Params,
     fields: &BTreeMap<String, FieldDef>,
     item_fields: Option<&BTreeMap<String, FieldDef>>,
-    registry: &Registry,
-    aliases: &mut Vec<String>,
     paths: &mut BTreeMap<String, Path>,
     item_paths: &mut BTreeMap<String, Path>,
 ) -> Result<(), Error> {
-    let (signature, params) = match registry.get(spec.name()) {
-        Some(Entry::Rule(rule)) => {
-            let signature = rule.signature();
-            let params = signature.bind(spec.name(), spec.params())?;
-            (signature, params)
-        }
-        None => return Ok(()),
-        Some(Entry::Alias(exprs)) => {
-            if aliases.iter().any(|name| name == spec.name()) {
-                return Err(Error::RecursiveAlias {
-                    name: spec.name().to_owned(),
-                });
-            }
-            aliases.push(spec.name().to_owned());
-            ensure_field_targets(
-                exprs,
-                fields,
-                item_fields,
-                registry,
-                aliases,
-                paths,
-                item_paths,
-            )?;
-            aliases.pop();
-            return Ok(());
-        }
-    };
     if signature.requires_fields() {
-        let targets = signature.field_targets(&params);
+        let targets = signature.field_targets(params);
         if targets.is_empty() {
             return Err(invalid(format!(
                 "field rule '{}' must define target field",
-                spec.name()
+                name
             )));
         }
 
-        let path_target = signature.field_target(&params);
+        let path_target = signature.field_target(params);
         for target in targets {
             if path_target == Some(target) {
-                let path = Path::compile(spec.name(), target, fields)?;
-                if path.segments.len() > 1 && fields.contains_key(target) {
-                    return Err(invalid(format!(
-                        "field rule '{}' path '{}' conflicts with a literal field of the same name",
-                        spec.name(),
-                        target
-                    )));
-                }
+                let path = Path::compile(name, target, fields)?;
                 paths.entry(target.to_owned()).or_insert(path);
             } else if !fields.contains_key(target) {
                 return Err(invalid(format!(
                     "field rule '{}' references undeclared field '{}'",
-                    spec.name(),
-                    target
+                    name, target
                 )));
             }
         }
     }
 
-    if let Some(targets) = signature.item_fields(&params) {
+    if let Some(targets) = signature.item_fields(params) {
         let item_fields = item_fields.ok_or_else(|| {
             invalid(format!(
                 "rule '{}' requires an array with object fields",
-                spec.name()
+                name
             ))
         })?;
         for target in targets {
-            let path = Path::compile(spec.name(), target, item_fields)?;
-            if path.segments.len() > 1 && item_fields.contains_key(target) {
-                return Err(invalid(format!(
-                    "rule '{}' path '{}' conflicts with a literal item field of the same name",
-                    spec.name(),
-                    target
-                )));
-            }
+            let path = Path::compile(name, target, item_fields)?;
             if matches!(path.ty, Some(Type::Array | Type::Object)) {
                 return Err(invalid(format!(
                     "rule '{}' item field '{}' cannot be used as a unique key",
-                    spec.name(),
-                    target
+                    name, target
                 )));
             }
             item_paths.entry(target.to_owned()).or_insert(path);

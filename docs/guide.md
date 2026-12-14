@@ -116,6 +116,11 @@ struct User {
 For `Option<T>`, `None` skips nested validation. Use `required, nested` when
 the optional child must be present.
 
+`partial` and `except` recognize declared paths such as `profile.email` even
+when `profile` is absent. A misspelled child still returns `Error::UnknownField`.
+Collection indices must exist in the data. Recursive trees can use
+`#[validate(dive(nested))]` on `Vec<Node>`. The validation future remains `Send`.
+
 `required` checks that a value is present. A boolean `false` is still present,
 so `#[validate(required)] enabled: bool` passes when `enabled == false`; use
 `isdefault` when the boolean must be its default value.
@@ -348,6 +353,11 @@ current behavior: when all keyed conditions match, the current field is
 required; otherwise the rule passes.
 Use the quoted string `"null"` when an `*_if` or `*_unless` condition should
 match a missing or `Option::None` sibling, including typed numeric fields.
+
+The sentinel also matches JSON null. A present string containing the four
+characters `null` does not match. A condition on an `f32` sibling compares
+at `f32` precision. The declared type of an optional sibling is checked
+even when its value is absent.
 
 ## SystemTime Validation
 

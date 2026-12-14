@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.0" }
+halo = { package = "halo-validator", version = "=0.5.1" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -222,6 +222,10 @@ Validator::with_schema(schema).check_map(&data).await?;
 ```rust
 Validator::with_schema(schema).check_serde(&user).await?;
 ```
+
+如果业务字段可能出现 NaN 或无穷大，直接将原始对象传给 `check_serde`。这些值会返回 `Error::InvalidData`。提前转为 JSON 可能丢失非有限数与空值的区别。
+
+Schema 的 JSON 配置禁止重复键。避免同时声明 `a.b` 和对象 `a` 的子字段 `b`，两者会生成相同的错误路径。
 
 Schema 类型支持 `string`、`boolean`、`int`、`uint`、`float`、`array` 和 `object`。
 

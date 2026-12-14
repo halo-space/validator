@@ -69,6 +69,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
     let mut access_paths = BTreeMap::new();
 
     let mut checks = Vec::new();
+    let mut declarations = Vec::new();
     let mut access_arms = Vec::new();
     let kind_arms = fields
         .iter()
@@ -115,6 +116,24 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         };
         let field_name = canonical(field_ident);
         let rules = parse_rules(&field.attrs)?;
+        declarations.push(quote! { (#field_name, None) => true, });
+        if rules
+            .iter()
+            .any(|rule| matches!(rule, model::RuleAttr::Nested))
+        {
+            let ty = match &field.ty {
+                syn::Type::Path(path) if types::is_option(&field.ty) => path
+                    .path
+                    .segments
+                    .last()
+                    .and_then(types::first_type_argument)
+                    .unwrap_or(&field.ty),
+                ty => ty,
+            };
+            declarations.push(quote! {
+                (#field_name, Some(rest)) => <#ty as #crate_path::__private::Selective>::__declares(rest),
+            });
+        }
         collect_access(
             &rules,
             field_ident,
@@ -206,6 +225,17 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         }
 
         impl #impl_generics #crate_path::__private::Selective for #name #ty_generics #where_clause {
+            fn __declares(path: &str) -> bool {
+                let parts = match path.split_once('.') {
+                    Some((head, rest)) => (head, Some(rest)),
+                    None => (path, None),
+                };
+                match parts {
+                    #(#declarations)*
+                    _ => false,
+                }
+            }
+
             async fn __validate_with_context(
                 &self,
                 validator: &#crate_path::Validator,

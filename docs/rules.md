@@ -44,6 +44,8 @@ Current built-in rules:
 
 Native, JSON and schema booleans share the same presence semantics. Both `true` and `false` satisfy `required`. Only `false` is the default and is skipped by `omitempty`. Missing fields and `null` fail `required`. Cross-field presence checks follow the same convention.
 
+The `omitempty` control accepts no parameters, including inside aliases and schemas. The `datetime` rule requires ASCII digits in each date, time and offset component. A sign is allowed only at the start of the offset.
+
 ## Parameter Signatures
 
 Rule parameters are strict. Positional and named parameters cannot be mixed in

@@ -135,7 +135,7 @@ fn declared_kind(ty: &Type, crate_path: &TokenStream) -> TokenStream {
     }
 }
 
-fn first_type_argument(segment: &syn::PathSegment) -> Option<&Type> {
+pub(crate) fn first_type_argument(segment: &syn::PathSegment) -> Option<&Type> {
     let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
         return None;
     };

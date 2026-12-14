@@ -106,6 +106,8 @@ struct User {
 
 对于 `Option<T>`，`None` 会跳过嵌套校验。如果这个可选子结构体必须存在，可以写 `required, nested`。
 
+`partial` 和 `except` 在 `profile` 缺失时仍能识别已声明的 `profile.email`。拼错子字段会返回 `Error::UnknownField`。集合下标必须在数据中存在。递归树可以给 `Vec<Node>` 标注 `#[validate(dive(nested))]`，校验返回的 Future 仍满足 `Send`。
+
 `required` 表示值已经提供。布尔字段的 `false` 也是一个已提供的值，因此
 `#[validate(required)] enabled: bool` 在 `enabled == false` 时会通过；如果需要检查
 布尔字段是否为默认值，应使用 `isdefault`。
@@ -291,6 +293,8 @@ struct Post {
 当前支持 `required_if`、`required_unless`、`skip_unless`、`required_with`、`required_with_all`、`required_without`、`required_without_all`、`excluded_if`、`excluded_unless`、`excluded_with`、`excluded_with_all`、`excluded_without`、`excluded_without_all`，用于 derive 和 Schema 校验。`*_if` / `*_unless` 会按字段类型比较同级字段值；`*_with` / `*_without` 会判断同级字段是否存在且非空。带 `_all` 的变体要求所有引用字段都满足条件；不带 `_all` 的字段列表变体只要任一引用字段满足条件就会触发。`excluded_*` 规则在条件触发时要求当前字段为空。`skip_unless` 按 Go 当前行为实现：所有键值条件都匹配时，当前字段必须有值；否则该规则通过。
 
 当 `*_if` 或 `*_unless` 需要匹配缺失字段或 `Option::None` 时，使用带引号的字符串 `"null"`；有明确数值类型的字段也使用同一哨兵。
+
+条件中的 `"null"` 也匹配 JSON 空值。实际内容为 `null` 的字符串属于已提供的值，无法触发这个条件。`f32` 条件按 `f32` 精度比较。即使可选字段缺失，仍会按声明类型检查条件参数。
 
 ## SystemTime 校验
 

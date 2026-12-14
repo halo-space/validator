@@ -67,7 +67,7 @@ pub(super) fn build_checks(
                             &mut errors,
                             #target,
                             #value,
-                            #spec.clone(),
+                            &#spec,
                             context,
                             self,
                         ).await? {
@@ -93,7 +93,7 @@ pub(super) fn build_checks(
                             &mut errors,
                             #target,
                             #value,
-                            #spec.clone(),
+                            &#spec,
                             context,
                             self,
                         ).await? {
@@ -121,7 +121,7 @@ pub(super) fn build_checks(
                             &mut errors,
                             #target,
                             #value,
-                            #spec.clone(),
+                            &#spec,
                             context,
                             self,
                         ).await? {
@@ -190,9 +190,9 @@ pub(super) fn build_checks(
                         #(params.positional(#names);)*
                         #crate_path::__private::Spec::with_params("unique", params)
                     };
-                    validator.__validate_item_params(
+                    let #spec = validator.__validate_item_params(
                         #preflight_target,
-                        #spec.clone(),
+                        #spec,
                         context,
                         self,
                         &#projection,
@@ -203,7 +203,7 @@ pub(super) fn build_checks(
                         if validator.__validate_items(
                             &mut errors,
                             #target,
-                            #spec.clone(),
+                            &#spec,
                             context,
                             self,
                             &#projection,
@@ -231,7 +231,7 @@ pub(super) fn build_checks(
             RuleAttr::Nested => {
                 if is_option {
                     checks.execute.push(quote! {
-                        if !skip_rest {
+                        if !skip_rest || (#value).is_none() {
                             validator.__validate_nested_option(
                                 &mut errors,
                                 #target,
@@ -265,7 +265,7 @@ pub(super) fn build_checks(
                         rules,
                         Target {
                             value: quote!(item),
-                            execute: quote!(item_target.clone()),
+                            execute: quote!(item_target.borrowed()),
                             preflight: quote!((#preflight_target).index(0)),
                             ty: item_type,
                             type_only: true,
@@ -300,7 +300,7 @@ pub(super) fn build_checks(
                         keys,
                         Target {
                             value: quote!(key),
-                            execute: quote!(entry_target.clone()),
+                            execute: quote!(entry_target.borrowed()),
                             preflight: quote!((#preflight_target).clone()),
                             ty: key_type,
                             type_only: true,
@@ -312,7 +312,7 @@ pub(super) fn build_checks(
                         values,
                         Target {
                             value: quote!(value),
-                            execute: quote!(entry_target.clone()),
+                            execute: quote!(entry_target.borrowed()),
                             preflight: quote!((#preflight_target).clone()),
                             ty: value_type,
                             type_only: true,
@@ -365,19 +365,19 @@ fn build_preflight(
 ) -> proc_macro2::TokenStream {
     if type_only {
         quote! {
-            validator.__validate_type_params::<#value_type, _>(
+            let #spec = validator.__validate_type_params::<#value_type, _>(
                 #target,
-                #spec.clone(),
+                #spec,
                 context,
                 self,
             ).await?;
         }
     } else {
         quote! {
-            validator.__validate_params(
+            let #spec = validator.__validate_params(
                 #target,
                 #value,
-                #spec.clone(),
+                #spec,
                 context,
                 self,
             ).await?;

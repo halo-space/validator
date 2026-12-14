@@ -21,6 +21,10 @@ impl<'a> FieldTarget<'a> {
         }
     }
 
+    pub fn borrowed(&self) -> FieldTarget<'_> {
+        FieldTarget::new(&self.type_name, &self.field_name, &self.struct_field_name)
+    }
+
     pub fn index(&self, index: usize) -> Self {
         Self {
             type_name: self.type_name.clone(),
@@ -61,12 +65,8 @@ impl<'a> FieldTarget<'a> {
         }
     }
 
-    pub(crate) fn schema_field(parent: &str, field_name: &str) -> Self {
-        Self {
-            type_name: Cow::Owned(parent.to_owned()),
-            field_name: Cow::Owned(field_name.to_owned()),
-            struct_field_name: Cow::Owned(field_name.to_owned()),
-        }
+    pub(crate) fn schema_field(parent: &'a str, field_name: &'a str) -> Self {
+        Self::new(parent, field_name, field_name)
     }
 }
 
@@ -99,30 +99,14 @@ pub(crate) fn push_nested_errors(
     nested: Error,
 ) {
     if let Some(fields) = nested.into_fields() {
-        for error in fields {
-            errors.push(nested_field_error(target.clone(), error));
-        }
+        let parent = namespace_for(&target.type_name, &target.field_name);
+        let struct_parent = namespace_for(&target.type_name, &target.struct_field_name);
+        errors.extend(fields.into_iter().map(|error| {
+            let path = nested_namespace(&parent, error.namespace().as_str());
+            let struct_path = nested_namespace(&struct_parent, error.struct_namespace().as_str());
+            error.rebase(Namespace::new(path), Namespace::new(struct_path))
+        }));
     }
-}
-
-fn nested_field_error(target: FieldTarget<'_>, error: FieldError) -> FieldError {
-    let parent_namespace = namespace_for(&target.type_name, &target.field_name);
-    let parent_struct_namespace = namespace_for(&target.type_name, &target.struct_field_name);
-    let namespace = nested_namespace(&parent_namespace, error.namespace().as_str());
-    let struct_namespace =
-        nested_namespace(&parent_struct_namespace, error.struct_namespace().as_str());
-
-    FieldError::new(FieldErrorParts {
-        namespace: Namespace::new(namespace),
-        struct_namespace: Namespace::new(struct_namespace),
-        field: error.field().to_owned(),
-        struct_field: error.struct_field().to_owned(),
-        kind: error.kind(),
-        code: error.code().to_owned(),
-        rule: error.rule().to_owned(),
-        reason: error.reason().to_owned(),
-        params: error.params().clone(),
-    })
 }
 
 fn nested_namespace(parent: &str, child: &str) -> String {

@@ -1,52 +1,134 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::model::{Check, Group, Mode, Step};
-use crate::core::{Entry, Error, Expr, RawParams, Registry, Spec};
+use crate::core::{Entry, Error, Expr, Params, RawParams, Registry, Signature, Spec};
+
+// Per compiled expression, including alternative branches and repeated uses.
+const MAX_DEPTH: usize = 32;
+const MAX_CHECKS: usize = 4096;
+
+struct Compiled {
+    group: Arc<Group>,
+    checks: usize,
+    depth: usize,
+}
+
+type Inspect<'a> = dyn FnMut(&str, &Signature, &Params) -> Result<(), Error> + 'a;
+
+#[derive(Default)]
+struct Expansion<'a> {
+    inspect: Option<&'a mut Inspect<'a>>,
+    stack: Vec<String>,
+    memo: HashMap<String, Compiled>,
+    checks: usize,
+    depth: usize,
+}
+
+impl Expansion<'_> {
+    fn charge(&mut self, name: &str, checks: usize, depth: usize) -> Result<(), Error> {
+        self.checks += checks;
+        self.depth = self.depth.max(depth);
+        if self.stack.len() + depth > MAX_DEPTH || self.checks > MAX_CHECKS {
+            return Err(Error::InvalidRuleExpression {
+                expression: name.to_owned(),
+                reason: format!(
+                    "rule expansion exceeds {MAX_DEPTH} alias levels or {MAX_CHECKS} checks"
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    fn alias(
+        &mut self,
+        name: &str,
+        exprs: &[Expr],
+        registry: &Registry,
+        mode: Mode,
+    ) -> Result<Arc<Group>, Error> {
+        if self.stack.iter().any(|a| a == name) {
+            return Err(Error::RecursiveAlias {
+                name: name.to_owned(),
+            });
+        }
+        if let Some(cached) = self.memo.get(name) {
+            let group = Arc::clone(&cached.group);
+            self.charge(name, cached.checks, cached.depth)?;
+            return Ok(group);
+        }
+
+        self.charge(name, 0, 1)?;
+        let parent_depth = std::mem::take(&mut self.depth);
+        let before = self.checks;
+        self.stack.push(name.to_owned());
+        let group = Arc::new(Group::build(exprs, registry, mode.alias(), self)?);
+        self.stack.pop();
+        let depth = self.depth + 1;
+        self.depth = parent_depth.max(depth);
+        self.memo.insert(
+            name.to_owned(),
+            Compiled {
+                group: Arc::clone(&group),
+                checks: self.checks - before,
+                depth,
+            },
+        );
+        Ok(group)
+    }
+}
 
 impl Group {
     pub(crate) fn compile(exprs: &[Expr], registry: &Registry) -> Result<Self, Error> {
-        Self::build(exprs, registry, Mode::Value, &mut Vec::new())
+        Self::build(exprs, registry, Mode::Value, &mut Expansion::default())
     }
 
-    pub(crate) fn compile_with_fields(exprs: &[Expr], registry: &Registry) -> Result<Self, Error> {
-        Self::build(exprs, registry, Mode::FieldsWithAliases, &mut Vec::new())
-    }
-
-    pub(crate) fn compile_spec(spec: &Spec, registry: &Registry) -> Result<Self, Error> {
-        Self::build(
-            &[Expr::Single(spec.clone())],
-            registry,
-            Mode::Fields,
-            &mut Vec::new(),
-        )
-    }
-
-    pub(crate) fn compile_spec_with_items(spec: &Spec, registry: &Registry) -> Result<Self, Error> {
-        Self::build(
-            &[Expr::Single(spec.clone())],
-            registry,
-            Mode::FieldsAndItems,
-            &mut Vec::new(),
-        )
-    }
-
-    pub(crate) fn compile_with_fields_and_items(
+    pub(crate) fn compile_with_fields(
         exprs: &[Expr],
         registry: &Registry,
+        items: bool,
+        mut inspect: impl FnMut(&str, &Signature, &Params) -> Result<(), Error>,
     ) -> Result<Self, Error> {
-        Self::build(
-            exprs,
+        let mode = if items {
+            Mode::FieldsAndItemsWithAliases
+        } else {
+            Mode::FieldsWithAliases
+        };
+        // Schema paths are derived from the exact binding that will execute.
+        let mut expansion = Expansion {
+            inspect: Some(&mut inspect),
+            ..Expansion::default()
+        };
+        Self::build(exprs, registry, mode, &mut expansion)
+    }
+
+    pub(crate) fn compile_spec(
+        spec: &Spec,
+        registry: &Registry,
+        items: bool,
+    ) -> Result<Self, Error> {
+        let mode = if items {
+            Mode::FieldsAndItems
+        } else {
+            Mode::Fields
+        };
+        let check = Self::build_check(
+            spec.name(),
+            spec.params(),
             registry,
-            Mode::FieldsAndItemsWithAliases,
-            &mut Vec::new(),
-        )
+            mode,
+            &mut Expansion::default(),
+        )?;
+        Ok(Self {
+            steps: vec![Step::Check(check)],
+        })
     }
 
     fn build(
         exprs: &[Expr],
         registry: &Registry,
         mode: Mode,
-        aliases: &mut Vec<String>,
+        aliases: &mut Expansion<'_>,
     ) -> Result<Self, Error> {
         let mut steps = Vec::new();
 
@@ -86,16 +168,21 @@ impl Group {
         params: &RawParams,
         registry: &Registry,
         mode: Mode,
-        aliases: &mut Vec<String>,
+        aliases: &mut Expansion<'_>,
     ) -> Result<Check, Error> {
+        aliases.charge(name, 1, 0)?;
         if name == "omitempty" {
+            Signature::none().bind(name, params)?;
             return Ok(Check::OmitEmpty);
         }
 
         match registry.get(name) {
             Some(Entry::Rule(handler)) => {
-                let signature = handler.signature();
+                let signature = handler.runner().signature();
                 let params = signature.bind(name, params)?;
+                if let Some(inspect) = &mut aliases.inspect {
+                    inspect(name, &signature, &params)?;
+                }
                 if signature.requires_fields() && !mode.fields() {
                     return Err(Error::MissingFieldContext {
                         name: name.to_owned(),
@@ -119,17 +206,10 @@ impl Group {
                         reason: "alias does not accept parameters".to_owned(),
                     });
                 }
-                if aliases.iter().any(|alias| alias == name) {
-                    return Err(Error::RecursiveAlias {
-                        name: name.to_owned(),
-                    });
-                }
-                aliases.push(name.to_owned());
-                let group = Self::build(exprs, registry, mode.alias(), aliases)?;
-                aliases.pop();
+                let group = aliases.alias(name, exprs, registry, mode)?;
                 Ok(Check::Alias {
                     name: name.to_owned(),
-                    group: Arc::new(group),
+                    group,
                 })
             }
             None => Err(Error::UnknownRule {

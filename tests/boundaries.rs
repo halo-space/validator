@@ -1,0 +1,380 @@
+use halo::validator::prelude::*;
+use serde::Serialize;
+use serde_json::{Value as Json, json};
+
+#[derive(Validate, Serialize)]
+struct Order {
+    rate: f32,
+    #[validate(required_if(rate = "0.1"))]
+    reason: String,
+}
+
+#[tokio::test]
+async fn decimal_conditions_follow_declared_precision() {
+    let schema = Schema::from_yaml(
+        r#"
+fields:
+  rate: {type: float}
+  reason: {type: string, rules: [{required_if: {rate: '0.1'}}]}
+"#,
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    for rate in [0.1_f32, 0.1_f32.next_up()] {
+        let order = Order {
+            rate,
+            reason: String::new(),
+        };
+        for result in [v.validate(&order).await, v.check_serde(&order).await] {
+            if rate == 0.1 {
+                assert_eq!(
+                    result.unwrap_err().fields().unwrap()[0].rule(),
+                    "required_if"
+                );
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn nonfinite_values_are_not_optional_nulls() {
+    #[derive(Serialize)]
+    struct Amount {
+        cost: Option<f64>,
+    }
+    let schema = Schema::from_yaml("fields:\n  cost: {type: float, rules: [{gte: 0}]}").unwrap();
+    let v = Validator::with_schema(schema);
+    v.check_serde(&Amount { cost: None }).await.unwrap();
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let data = Amount { cost: Some(value) };
+        assert!(matches!(
+            v.check_serde(&data).await,
+            Err(Error::InvalidData { .. })
+        ));
+        assert!(matches!(
+            v.check_serde(&vec![data]).await,
+            Err(Error::InvalidData { .. })
+        ));
+        assert!(matches!(
+            v.check_serde(&std::collections::BTreeMap::from([("cost", value as f32)]))
+                .await,
+            Err(Error::InvalidData { .. })
+        ));
+    }
+}
+
+#[test]
+fn json_rejects_duplicates_at_every_level() {
+    for source in [
+        r#"{"fields":{},"fields":{}}"#,
+        r#"{"fields":{"x":{},"\u0078":{}}}"#,
+        r#"{"fields":{"x":{"rules":["required"],"rules":[]}}}"#,
+        r#"{"fields":{"x":{"rules":[{"length":{"min":2,"min":0}}]}}}"#,
+    ] {
+        assert!(
+            matches!(Schema::from_json(source),Err(Error::InvalidSchema{reason}) if reason.contains("duplicate"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn omit_only_accepts_an_empty_signature() {
+    let schema =
+        Schema::from_yaml("fields:\n  x: {rules: [{omitempty: false}, required]}").unwrap();
+    let v = Validator::with_schema(schema)
+        .alias("bad", "omitempty(a=1)")
+        .unwrap();
+    for r in [
+        v.value(&"", "omitempty(enabled=false),required").await,
+        v.value(&"", "bad").await,
+        v.check_map(&json!({})).await,
+    ] {
+        assert!(matches!(r, Err(Error::InvalidRuleExpression { .. })));
+    }
+}
+
+#[tokio::test]
+async fn dynamic_dive_checks_types_per_item() {
+    #[derive(Validate)]
+    struct Batch {
+        #[validate(dive(min = 1))]
+        ids: Vec<Json>,
+    }
+    let v = Validator::new();
+    for ids in [vec![], vec![json!(3), json!("x"), json!(1.5)]] {
+        v.validate(&Batch { ids }).await.unwrap();
+    }
+    let err = v
+        .validate(&Batch {
+            ids: vec![json!(2), json!(0)],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.fields().unwrap()[0].namespace().as_str(),
+        "Batch.ids[1]"
+    );
+    assert!(matches!(
+        v.validate(&Batch {
+            ids: vec![json!(false)]
+        })
+        .await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+}
+
+#[tokio::test]
+async fn optional_sibling_retains_its_declared_type() {
+    #[derive(Validate)]
+    struct Data {
+        count: Option<u32>,
+        #[validate(required_if(count = "bad"))]
+        reason: String,
+    }
+    for count in [None, Some(2)] {
+        assert!(matches!(
+            Validator::new()
+                .validate(&Data {
+                    count,
+                    reason: String::new()
+                })
+                .await,
+            Err(Error::InvalidRuleExpression { .. })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn alias_budget_applies_before_execution_and_schema_projection() {
+    let schema = Schema::from_yaml("fields:\n  x: {rules: [a14]}").unwrap();
+    let mut v = Validator::with_schema(schema);
+    let mut prev = String::from("required");
+    for i in 1..=14 {
+        let tag = format!("a{i}");
+        v = v.alias(&tag, format!("{prev},{prev}")).unwrap();
+        prev = tag;
+    }
+    for r in [
+        v.value(&"ok", "a14").await,
+        v.check_map(&json!({"x":"ok"})).await,
+    ] {
+        assert!(matches!(r, Err(Error::InvalidRuleExpression { .. })));
+    }
+    // Alternative branches count even if the first branch passes.
+    assert!(matches!(
+        v.value(&"ok", "required|a14").await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    let err = v.value(&"", "a2").await.unwrap_err();
+    assert_eq!(err.fields().unwrap().len(), 4);
+}
+
+#[derive(Validate)]
+struct Node {
+    #[validate(required)]
+    label: String,
+    #[validate(dive(nested))]
+    children: Vec<Node>,
+}
+
+#[tokio::test]
+async fn recursive_dive_is_send_and_retains_paths() {
+    let n = Node {
+        label: "root".into(),
+        children: vec![Node {
+            label: String::new(),
+            children: vec![],
+        }],
+    };
+    let v = Validator::new();
+    fn send<T: Send>(_: &T) {}
+    let run = v.validate(&n);
+    send(&run);
+    let err = run.await.unwrap_err();
+    assert_eq!(
+        err.fields().unwrap()[0].namespace().as_str(),
+        "Node.children[0].label"
+    );
+}
+
+#[tokio::test]
+async fn alias_depth_is_bounded_even_on_memo_hits() {
+    let mut v = Validator::new();
+    let mut prev = String::from("required");
+    for i in 1..=33 {
+        let tag = format!("level{i}");
+        v = v.alias(&tag, &prev).unwrap();
+        prev = tag;
+    }
+    v.value(&"ok", "level32").await.unwrap();
+    for expr in ["level33", "level32,level33"] {
+        assert!(matches!(
+            v.value(&"ok", expr).await,
+            Err(Error::InvalidRuleExpression { .. })
+        ));
+    }
+}
+
+#[derive(Validate)]
+struct Person {
+    #[validate(required)]
+    name: String,
+}
+#[derive(Validate)]
+struct Profile {
+    #[validate(omitempty, nested)]
+    person: Option<Person>,
+}
+#[derive(Validate)]
+struct Account {
+    #[validate(required, nested)]
+    profile: Option<Profile>,
+}
+
+#[tokio::test]
+async fn selection_distinguishes_missing_children_from_typos() {
+    let v = Validator::new();
+    let absent = Profile { person: None };
+    v.partial(&absent, ["person.name"]).await.unwrap();
+    v.except(&absent, ["person.name"]).await.unwrap();
+    assert!(matches!(
+        v.partial(&absent, ["person.nme"]).await,
+        Err(Error::UnknownField { .. })
+    ));
+    let required = Account { profile: None };
+    let err = v
+        .partial(&required, ["profile.person.name"])
+        .await
+        .unwrap_err();
+    assert_eq!(err.fields().unwrap()[0].rule(), "required");
+    assert!(matches!(
+        v.except(&required, ["profile.person.typo"]).await,
+        Err(Error::UnknownField { .. })
+    ));
+    assert!(matches!(
+        v.partial(&required, ["profile.person.name[0]"]).await,
+        Err(Error::UnknownField { .. })
+    ));
+}
+
+#[tokio::test]
+async fn null_conditions_match_only_absence() {
+    #[derive(Validate, Serialize)]
+    struct Request {
+        status: Option<String>,
+        #[validate(required_if(status = "null"))]
+        reason: String,
+    }
+    let schema = Schema::from_yaml(
+        "fields:\n  status: {type: string}\n  reason: {rules: [{required_if: {status: 'null'}}]}",
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    for status in [None, Some("null".to_owned()), Some(String::new())] {
+        let data = Request {
+            status,
+            reason: String::new(),
+        };
+        for result in [v.validate(&data).await, v.check_serde(&data).await] {
+            if data.status.is_none() {
+                assert_eq!(
+                    result.unwrap_err().fields().unwrap()[0].rule(),
+                    "required_if"
+                );
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+    assert!(v.check_map(&json!({})).await.unwrap_err().is_failed());
+}
+
+#[cfg(feature = "format")]
+#[tokio::test]
+async fn datetime_requires_ascii_digits_in_every_component() {
+    let v = Validator::new();
+    v.value(&"2024-02-29T03:04:05.123-04:30", "datetime")
+        .await
+        .unwrap();
+    for date in [
+        "+026-02-01T03:04:05Z",
+        "2026-+2-01T03:04:05Z",
+        "2026-02-+1T03:04:05Z",
+        "2026-02-01T+3:04:05Z",
+        "2026-02-01T03:+4:05Z",
+        "2026-02-01T03:04:+5Z",
+        "2026-02-01T03:04:05++3:00",
+        "2026-02-01T03:04:05+03:+0",
+    ] {
+        assert!(
+            v.value(&date, "datetime").await.unwrap_err().is_failed(),
+            "{date}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn literal_keys_cannot_shadow_emitted_paths() {
+    for fields in [
+        json!({"a.b":{}, "a":{"fields":{"b":{}}}}),
+        json!({"a.b":{"fields":{"c":{}}},"a":{"fields":{"b.c":{}}}}),
+        json!({"a[12].b":{}, "a":{"type":"array","fields":{"b":{}}}}),
+    ] {
+        let schema = Schema::from_json(json!({"fields":fields}).to_string()).unwrap();
+        assert!(matches!(
+            Validator::with_schema(schema).check_map(&json!({})).await,
+            Err(Error::InvalidSchema { .. })
+        ));
+    }
+    let schema = Schema::from_json(r#"{"fields":{"a.b":{},"with-dash":{}}}"#).unwrap();
+    Validator::with_schema(schema)
+        .check_map(&json!({}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn cached_limits_preserve_numeric_precision_and_original_text() {
+    let v = Validator::new();
+    v.value(&0.1_f32, "eq=0.1").await.unwrap();
+    v.value(&0.1_f64, "eq=0.1").await.unwrap();
+    assert!(
+        v.value(&0.1_f32.next_up(), "eq=0.1")
+            .await
+            .unwrap_err()
+            .is_failed()
+    );
+    assert!(matches!(
+        v.value(&1_u64, "eq=0.1").await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    let expression = format!("eq={}", u128::MAX);
+    v.value(&u128::MAX, &expression).await.unwrap();
+    assert!(matches!(
+        v.value(&1_i128, &expression).await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    let err = v.value(&0_u8, "min=001").await.unwrap_err();
+    let params = err.fields().unwrap()[0].params();
+    let mut original = Params::new();
+    original.insert("min", "001");
+    assert_eq!(params, &original);
+    assert_eq!(format!("{params:?}"), format!("{original:?}"));
+}
+
+#[tokio::test]
+async fn schema_can_retry_after_configuration_error() {
+    let schema = Schema::from_yaml("fields:\n  name: {rules: [present_later]}").unwrap();
+    let v = Validator::with_schema(schema);
+    let data = json!({"name":"Ada"});
+    assert!(matches!(
+        v.check_map(&data).await,
+        Err(Error::UnknownRule { .. })
+    ));
+    let v = v.alias("present_later", "required").unwrap();
+    v.check_map(&data).await.unwrap();
+    v.check_map(&data).await.unwrap();
+    assert_eq!((v.stats().schema_misses, v.stats().schema_hits), (2, 1));
+}

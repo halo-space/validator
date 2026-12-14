@@ -34,7 +34,6 @@ pub(super) fn satisfies(
     limit_name: &str,
     relation: Relation,
 ) -> Result<bool, Error> {
-    validate_satisfies(field, limit_name)?;
     let limit = field.params().text(limit_name);
 
     if field.value().kind() == Kind::Time {
@@ -45,12 +44,7 @@ pub(super) fn satisfies(
         return Ok(limit_name == "value" && time_satisfies_now(field, relation));
     }
 
-    let limit = limit.ok_or_else(|| Error::InvalidRuleExpression {
-        expression: limit_name.to_owned(),
-        reason: format!("rule requires exactly one '{limit_name}' parameter for this field type"),
-    })?;
-
-    value_satisfies(field, limit_name, limit, relation)
+    value_satisfies(field, limit_name, relation)
 }
 
 pub(super) fn equals(field: &Field<'_>) -> Result<bool, Error> {
@@ -62,10 +56,8 @@ pub(super) fn not_equals(field: &Field<'_>) -> Result<bool, Error> {
 }
 
 fn equality(field: &Field<'_>, rule: &str) -> Result<bool, Error> {
-    validate_equality(field, rule)?;
-
     if field.value().kind() == Kind::Time {
-        unreachable!("time equality is rejected during parameter validation");
+        return Err(invalid_time_equality(rule));
     }
 
     value_equals(
@@ -73,7 +65,7 @@ fn equality(field: &Field<'_>, rule: &str) -> Result<bool, Error> {
         field
             .params()
             .text("value")
-            .expect("value parameter is checked above"),
+            .ok_or_else(|| missing_limit("value"))?,
     )
 }
 
@@ -98,11 +90,11 @@ pub(super) fn validate_equality(field: &Field<'_>, rule: &str) -> Result<(), Err
         ),
         Kind::Bool => parse_limit("value", value, |value| value.parse::<bool>(), "boolean"),
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map | Kind::Int(_) => {
-            parse_limit("value", value, str::parse::<i128>, "int")
+            signed_limit(field, "value").map(|_| ())
         }
-        Kind::Uint(_) => parse_limit("value", value, str::parse::<u128>, "uint"),
-        Kind::Float(FloatKind::F32) => parse_limit("value", value, str::parse::<f32>, "f32"),
-        Kind::Float(FloatKind::F64) => parse_limit("value", value, str::parse::<f64>, "f64"),
+        Kind::Uint(_) => unsigned_limit(field, "value").map(|_| ()),
+        Kind::Float(FloatKind::F32) => f32_limit(field, "value").map(|_| ()),
+        Kind::Float(FloatKind::F64) => f64_limit(field, "value").map(|_| ()),
         Kind::Other => Err(invalid_kind("value", field.value().kind())),
     }
 }
@@ -116,18 +108,19 @@ pub(super) fn validate_satisfies(field: &Field<'_>, name: &str) -> Result<(), Er
             None => Err(missing_limit(name)),
         },
         Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map | Kind::Int(_) => {
-            parse_limit(name, value, str::parse::<i128>, "int")
+            signed_limit(field, name).map(|_| ())
         }
-        Kind::Uint(_) => parse_limit(name, value, str::parse::<u128>, "uint"),
-        Kind::Float(FloatKind::F32) => parse_limit(name, value, str::parse::<f32>, "f32"),
-        Kind::Float(FloatKind::F64) => parse_limit(name, value, str::parse::<f64>, "f64"),
+        Kind::Uint(_) => unsigned_limit(field, name).map(|_| ()),
+        Kind::Float(FloatKind::F32) => f32_limit(field, name).map(|_| ()),
+        Kind::Float(FloatKind::F64) => f64_limit(field, name).map(|_| ()),
         Kind::Option => {
             let Some(value) = value else {
                 return Ok(());
             };
-            if value.parse::<i128>().is_ok()
-                || value.parse::<u128>().is_ok()
-                || value.parse::<f64>().is_ok()
+            if field
+                .params()
+                .limits(name)
+                .is_some_and(|v| v.signed.is_some() || v.unsigned.is_some() || v.double.is_some())
             {
                 Ok(())
             } else {
@@ -149,12 +142,12 @@ pub(super) fn validate_bounds(field: &Field<'_>, rule: &str) -> Result<(), Error
         .ok_or_else(|| missing_limit("max"))?;
     let ordered = match field.value().kind() {
         Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map | Kind::Int(_) => {
-            signed_limit("min", min)? <= signed_limit("max", max)?
+            signed_limit(field, "min")? <= signed_limit(field, "max")?
         }
-        Kind::Uint(_) => unsigned_limit("min", min)? <= unsigned_limit("max", max)?,
-        Kind::Float(FloatKind::F32) => f32_limit("min", min)? <= f32_limit("max", max)?,
-        Kind::Float(FloatKind::F64) => f64_limit("min", min)? <= f64_limit("max", max)?,
-        Kind::Option => unknown_bounds_are_ordered(min, max),
+        Kind::Uint(_) => unsigned_limit(field, "min")? <= unsigned_limit(field, "max")?,
+        Kind::Float(FloatKind::F32) => f32_limit(field, "min")? <= f32_limit(field, "max")?,
+        Kind::Float(FloatKind::F64) => f64_limit(field, "min")? <= f64_limit(field, "max")?,
+        Kind::Option => unknown_bounds_are_ordered(field)?,
         Kind::Bool | Kind::Time | Kind::Other => {
             return Err(invalid_kind("min", field.value().kind()));
         }
@@ -170,18 +163,22 @@ pub(super) fn validate_bounds(field: &Field<'_>, rule: &str) -> Result<(), Error
     }
 }
 
-fn unknown_bounds_are_ordered(min: &str, max: &str) -> bool {
-    if let (Ok(min), Ok(max)) = (min.parse::<i128>(), max.parse::<i128>()) {
-        return min <= max;
+fn unknown_bounds_are_ordered(field: &Field<'_>) -> Result<bool, Error> {
+    let min = field
+        .params()
+        .limits("min")
+        .ok_or_else(|| missing_limit("min"))?;
+    let max = field
+        .params()
+        .limits("max")
+        .ok_or_else(|| missing_limit("max"))?;
+    if let (Some(a), Some(b)) = (min.signed, max.signed) {
+        return Ok(a <= b);
     }
-    if let (Ok(min), Ok(max)) = (min.parse::<u128>(), max.parse::<u128>()) {
-        return min <= max;
+    if let (Some(a), Some(b)) = (min.unsigned, max.unsigned) {
+        return Ok(a <= b);
     }
-
-    matches!(
-        (min.parse::<f64>(), max.parse::<f64>()),
-        (Ok(min), Ok(max)) if min <= max
-    )
+    Ok(matches!((min.double,max.double),(Some(a),Some(b)) if a<=b))
 }
 
 fn parse_limit<T, E>(
@@ -221,7 +218,7 @@ fn value_equals(field: &Field<'_>, limit: &str) -> Result<bool, Error> {
                 .ok_or_else(|| invalid_kind("value", field.value().kind()))
         }
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
-            let limit = signed_limit("value", limit)?;
+            let limit = signed_limit(field, "value")?;
             field
                 .value()
                 .len()
@@ -229,7 +226,7 @@ fn value_equals(field: &Field<'_>, limit: &str) -> Result<bool, Error> {
                 .ok_or_else(|| invalid_kind("value", field.value().kind()))
         }
         Kind::Int(_) => {
-            let limit = signed_limit("value", limit)?;
+            let limit = signed_limit(field, "value")?;
             field
                 .value()
                 .int()
@@ -237,7 +234,7 @@ fn value_equals(field: &Field<'_>, limit: &str) -> Result<bool, Error> {
                 .ok_or_else(|| invalid_kind("value", field.value().kind()))
         }
         Kind::Uint(_) => {
-            let limit = unsigned_limit("value", limit)?;
+            let limit = unsigned_limit(field, "value")?;
             field
                 .value()
                 .uint()
@@ -245,7 +242,7 @@ fn value_equals(field: &Field<'_>, limit: &str) -> Result<bool, Error> {
                 .ok_or_else(|| invalid_kind("value", field.value().kind()))
         }
         Kind::Float(FloatKind::F32) => {
-            let limit = f32_limit("value", limit)?;
+            let limit = f32_limit(field, "value")?;
             field
                 .value()
                 .float()
@@ -253,7 +250,7 @@ fn value_equals(field: &Field<'_>, limit: &str) -> Result<bool, Error> {
                 .ok_or_else(|| invalid_kind("value", field.value().kind()))
         }
         Kind::Float(FloatKind::F64) => {
-            let limit = f64_limit("value", limit)?;
+            let limit = f64_limit(field, "value")?;
             field
                 .value()
                 .float()
@@ -264,50 +261,45 @@ fn value_equals(field: &Field<'_>, limit: &str) -> Result<bool, Error> {
     }
 }
 
-fn value_satisfies(
-    field: &Field<'_>,
-    name: &str,
-    limit: &str,
-    relation: Relation,
-) -> Result<bool, Error> {
+fn value_satisfies(field: &Field<'_>, name: &str, relation: Relation) -> Result<bool, Error> {
     match field.value().kind() {
         Kind::String => {
-            let limit = signed_limit(name, limit)?;
+            let limit = signed_limit(field, name)?;
             Ok(field
                 .value()
                 .len()
                 .is_some_and(|length| signed_satisfies(length as i128, limit, relation)))
         }
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
-            let limit = signed_limit(name, limit)?;
+            let limit = signed_limit(field, name)?;
             Ok(field
                 .value()
                 .len()
                 .is_some_and(|length| signed_satisfies(length as i128, limit, relation)))
         }
         Kind::Int(_) => {
-            let limit = signed_limit(name, limit)?;
+            let limit = signed_limit(field, name)?;
             Ok(field
                 .value()
                 .int()
                 .is_some_and(|value| signed_satisfies(value, limit, relation)))
         }
         Kind::Uint(_) => {
-            let limit = unsigned_limit(name, limit)?;
+            let limit = unsigned_limit(field, name)?;
             Ok(field
                 .value()
                 .uint()
                 .is_some_and(|value| unsigned_satisfies(value, limit, relation)))
         }
         Kind::Float(FloatKind::F32) => {
-            let limit = f32_limit(name, limit)?;
+            let limit = f32_limit(field, name)?;
             Ok(field
                 .value()
                 .float()
                 .is_some_and(|value| float_satisfies(value, limit, relation)))
         }
         Kind::Float(FloatKind::F64) => {
-            let limit = f64_limit(name, limit)?;
+            let limit = f64_limit(field, name)?;
             Ok(field
                 .value()
                 .float()
@@ -351,25 +343,41 @@ fn ordering_satisfies(ordering: Ordering, relation: Relation) -> bool {
     }
 }
 
-fn signed_limit(name: &str, value: &str) -> Result<i128, Error> {
-    value.parse().map_err(|_| invalid_limit(name, value, "int"))
+fn signed_limit(field: &Field<'_>, name: &str) -> Result<i128, Error> {
+    field
+        .params()
+        .limits(name)
+        .ok_or_else(|| missing_limit(name))?
+        .signed
+        .ok_or_else(|| invalid_limit(name, field.params().text(name).unwrap_or_default(), "int"))
 }
 
-fn unsigned_limit(name: &str, value: &str) -> Result<u128, Error> {
-    value
-        .parse()
-        .map_err(|_| invalid_limit(name, value, "uint"))
+fn unsigned_limit(field: &Field<'_>, name: &str) -> Result<u128, Error> {
+    field
+        .params()
+        .limits(name)
+        .ok_or_else(|| missing_limit(name))?
+        .unsigned
+        .ok_or_else(|| invalid_limit(name, field.params().text(name).unwrap_or_default(), "uint"))
 }
 
-fn f32_limit(name: &str, value: &str) -> Result<f64, Error> {
-    value
-        .parse::<f32>()
+fn f32_limit(field: &Field<'_>, name: &str) -> Result<f64, Error> {
+    field
+        .params()
+        .limits(name)
+        .ok_or_else(|| missing_limit(name))?
+        .single
         .map(f64::from)
-        .map_err(|_| invalid_limit(name, value, "f32"))
+        .ok_or_else(|| invalid_limit(name, field.params().text(name).unwrap_or_default(), "f32"))
 }
 
-fn f64_limit(name: &str, value: &str) -> Result<f64, Error> {
-    value.parse().map_err(|_| invalid_limit(name, value, "f64"))
+fn f64_limit(field: &Field<'_>, name: &str) -> Result<f64, Error> {
+    field
+        .params()
+        .limits(name)
+        .ok_or_else(|| missing_limit(name))?
+        .double
+        .ok_or_else(|| invalid_limit(name, field.params().text(name).unwrap_or_default(), "f64"))
 }
 
 fn invalid_limit(name: &str, value: &str, expected: &str) -> Error {

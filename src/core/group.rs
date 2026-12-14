@@ -3,7 +3,7 @@ mod execute;
 mod model;
 mod validate;
 
-pub(crate) use self::model::{Flow, Group};
+pub(crate) use self::model::{FieldMeta, Flow, Group};
 
 #[cfg(test)]
 mod tests {

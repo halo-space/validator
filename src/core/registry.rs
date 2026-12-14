@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::spec::{Expr, parse_expression};
-use super::{Error, Rule, Runner};
+use super::{Error, Rule};
+use crate::rules::Handler;
 
 #[derive(Clone)]
 pub(crate) enum Entry {
-    Rule(Arc<dyn Runner>),
+    Rule(Handler),
     Alias(Vec<Expr>),
 }
 
@@ -24,12 +25,15 @@ impl Registry {
     where
         R: Rule + 'static,
     {
-        let name = name.into();
+        self.handler(name.into(), Handler::Erased(Arc::new(rule)))
+    }
+
+    pub(crate) fn handler(&mut self, name: String, handler: Handler) -> Result<(), Error> {
         validate_name(&name).map_err(|name| Error::InvalidRuleName { name })?;
         if self.contains(&name) {
             return Err(Error::DuplicateName { name });
         }
-        self.values.insert(name, Entry::Rule(Arc::new(rule)));
+        self.values.insert(name, Entry::Rule(handler));
         Ok(())
     }
 

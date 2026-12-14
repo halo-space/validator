@@ -1,11 +1,17 @@
 use std::time::SystemTime;
 
+use super::group::FieldMeta;
 use super::{Access, Context, Items, Namespace, Params, Value};
+use crate::target::namespace_for;
+
+enum Paths<'a> {
+    Given(&'a Namespace, &'a Namespace),
+    Deferred(&'a FieldMeta<'a>),
+}
 
 /// The value and context supplied to a [`crate::Rule`].
 pub struct Field<'a> {
-    namespace: &'a Namespace,
-    struct_namespace: &'a Namespace,
+    paths: Paths<'a>,
     field: &'a str,
     struct_field: &'a str,
     params: &'a Params,
@@ -16,10 +22,7 @@ pub struct Field<'a> {
 }
 
 pub(crate) struct FieldParts<'a> {
-    pub(crate) namespace: &'a Namespace,
-    pub(crate) struct_namespace: &'a Namespace,
-    pub(crate) field: &'a str,
-    pub(crate) struct_field: &'a str,
+    pub(crate) meta: &'a FieldMeta<'a>,
     pub(crate) params: &'a Params,
     pub(crate) value: &'a dyn Value,
 }
@@ -35,8 +38,7 @@ impl<'a> Field<'a> {
         value: &'a dyn Value,
     ) -> Self {
         Self {
-            namespace,
-            struct_namespace,
+            paths: Paths::Given(namespace, struct_namespace),
             field,
             struct_field,
             params,
@@ -54,10 +56,9 @@ impl<'a> Field<'a> {
         items: Option<&'a dyn Items>,
     ) -> Self {
         Self {
-            namespace: parts.namespace,
-            struct_namespace: parts.struct_namespace,
-            field: parts.field,
-            struct_field: parts.struct_field,
+            paths: Paths::Deferred(parts.meta),
+            field: &parts.meta.target.field_name,
+            struct_field: &parts.meta.target.struct_field_name,
             params: parts.params,
             value: parts.value,
             access,
@@ -68,12 +69,22 @@ impl<'a> Field<'a> {
 
     /// Returns the runtime namespace for this field.
     pub fn namespace(&self) -> &Namespace {
-        self.namespace
+        match self.paths {
+            Paths::Given(path, _) => path,
+            Paths::Deferred(meta) => meta
+                .namespace
+                .get_or_init(|| Namespace::new(namespace_for(&meta.target.type_name, self.field))),
+        }
     }
 
     /// Returns the namespace based on Rust struct field names.
     pub fn struct_namespace(&self) -> &Namespace {
-        self.struct_namespace
+        match self.paths {
+            Paths::Given(_, path) => path,
+            Paths::Deferred(meta) => meta.struct_namespace.get_or_init(|| {
+                Namespace::new(namespace_for(&meta.target.type_name, self.struct_field))
+            }),
+        }
     }
 
     /// Returns the runtime field name.
@@ -106,6 +117,10 @@ impl<'a> Field<'a> {
     /// Returns the captured time shared by the current validation run.
     pub fn now(&self) -> SystemTime {
         self.now
+    }
+
+    pub(crate) fn sibling_kind(&self, name: &str) -> Option<super::Kind> {
+        self.access?.field(name).map(|field| field.kind())
     }
 
     pub(crate) fn items(&self) -> Option<&dyn Items> {

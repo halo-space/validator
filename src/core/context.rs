@@ -52,6 +52,12 @@ impl Context<'_> {
         self.selection.includes(&self.path(field))
     }
 
+    pub(crate) fn missing<T: crate::traits::Selective>(&self, field: &str) {
+        if let Selection::Partial(fields) | Selection::Except(fields) = self.selection {
+            fields.visit_missing(&self.path(field), T::__declares);
+        }
+    }
+
     pub fn active(&self) -> bool {
         self.selection.active(&self.prefix)
     }

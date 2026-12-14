@@ -31,22 +31,58 @@ use string::{
     Uppercase,
 };
 
+// Common built-ins have concrete futures. Extensions use the erased Runner boundary.
+macro_rules! handlers {
+    ($($tag:literal => $name:ident),+ $(,)?) => {
+        #[derive(Clone)]
+        pub(crate) enum Handler {
+            $($name,)+
+            Erased(std::sync::Arc<dyn crate::core::Runner>),
+        }
+
+        fn load_common(registry: &mut Registry) -> Result<(), Error> {
+            $(registry.handler($tag.into(), Handler::$name)?;)+
+            Ok(())
+        }
+
+        impl Handler {
+            pub(crate) fn runner(&self) -> &dyn crate::core::Runner {
+                match self {
+                    $(Self::$name => &$name,)+
+                    Self::Erased(rule) => rule.as_ref(),
+                }
+            }
+
+            pub(crate) async fn check(&self, field: &crate::Field<'_>) -> Result<bool, Error> {
+                match self {
+                    $(Self::$name => crate::Rule::check(&$name, field).await,)+
+                    Self::Erased(rule) => rule.check(field).await,
+                }
+            }
+        }
+    };
+}
+
+handlers! {
+    "required" => Required,
+    "isdefault" => IsDefault,
+    "length" => Length,
+    "min" => Min,
+    "max" => Max,
+    "eq" => Eq,
+    "ne" => Ne,
+    "gt" => Gt,
+    "gte" => Gte,
+    "lt" => Lt,
+    "lte" => Lte,
+    "range" => Range,
+    "oneof" => OneOf,
+}
+
 pub(crate) fn load(registry: &mut Registry) -> Result<(), Error> {
-    registry.rule("required", Required)?;
-    registry.rule("isdefault", IsDefault)?;
-    registry.rule("length", Length)?;
-    registry.rule("min", Min)?;
-    registry.rule("max", Max)?;
-    registry.rule("eq", Eq)?;
-    registry.rule("ne", Ne)?;
+    load_common(registry)?;
     registry.rule("eq_ignore_case", EqIgnoreCase)?;
     registry.rule("ne_ignore_case", NeIgnoreCase)?;
-    registry.rule("gt", Gt)?;
-    registry.rule("gte", Gte)?;
-    registry.rule("lt", Lt)?;
-    registry.rule("lte", Lte)?;
-    registry.rule("range", Range)?;
-    registry.rule("oneof", OneOf)?;
     registry.rule("oneofci", OneOfCi)?;
     registry.rule("noneof", NoneOf)?;
     registry.rule("noneofci", NoneOfCi)?;

@@ -31,6 +31,12 @@ pub(crate) struct FieldErrorParts {
 }
 
 impl FieldError {
+    pub(crate) fn rebase(mut self, namespace: Namespace, struct_namespace: Namespace) -> Self {
+        self.namespace = namespace;
+        self.struct_namespace = struct_namespace;
+        self
+    }
+
     pub(crate) fn new(parts: FieldErrorParts) -> Self {
         Self {
             namespace: parts.namespace,

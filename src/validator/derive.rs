@@ -1,9 +1,17 @@
-use crate::core::{Access, Context, Flow, Items, Spec};
+use std::sync::Arc;
+
+use crate::core::{Access, Context, Flow, Group, Items, Spec};
 use crate::target::{FieldTarget, push_nested_errors};
 use crate::traits::{Selective, Validate};
 use crate::{Error, FieldError, Kind, Params, Value, field_error, valid};
 
 use super::Validator;
+
+#[doc(hidden)]
+pub struct Plan {
+    group: Arc<Group>,
+    dynamic: bool,
+}
 
 impl Validator {
     #[doc(hidden)]
@@ -14,13 +22,17 @@ impl Validator {
         spec: Spec,
         context: &Context<'_>,
         access: &A,
-    ) -> Result<(), Error>
+    ) -> Result<Plan, Error>
     where
         V: Value,
         A: Access,
     {
         let group = self.compile_spec(spec, false)?;
-        group.validate_spec(target, value, context, access)
+        group.validate_spec(target, value, context, access)?;
+        Ok(Plan {
+            group,
+            dynamic: false,
+        })
     }
 
     #[doc(hidden)]
@@ -30,13 +42,17 @@ impl Validator {
         spec: Spec,
         context: &Context<'_>,
         access: &A,
-    ) -> Result<(), Error>
+    ) -> Result<Plan, Error>
     where
         V: Value,
         A: Access,
     {
         let group = self.compile_spec(spec, false)?;
-        group.validate_type_spec::<V, A>(target, context, access)
+        group.validate_type_spec::<V, A>(target, context, access)?;
+        Ok(Plan {
+            group,
+            dynamic: V::declared_kind().is_none(),
+        })
     }
 
     #[doc(hidden)]
@@ -45,7 +61,7 @@ impl Validator {
         errors: &mut Vec<FieldError>,
         target: FieldTarget<'_>,
         value: &V,
-        spec: Spec,
+        plan: &Plan,
         context: &Context<'_>,
         access: &A,
     ) -> Result<bool, Error>
@@ -53,8 +69,11 @@ impl Validator {
         V: Value,
         A: Access,
     {
-        let group = self.compile_spec(spec, false)?;
-        group
+        if plan.dynamic {
+            plan.group
+                .validate_spec(target.borrowed(), value, context, access)?;
+        }
+        plan.group
             .execute_spec(errors, target, value, context, access)
             .await
             .map(|flow| flow == Flow::Stop)
@@ -68,13 +87,17 @@ impl Validator {
         context: &Context<'_>,
         access: &A,
         items: &I,
-    ) -> Result<(), Error>
+    ) -> Result<Plan, Error>
     where
         A: Access,
         I: Items + Value,
     {
         let group = self.compile_spec(spec, true)?;
-        group.validate_spec_with_items(target, items, context, access, items)
+        group.validate_spec_with_items(target, items, context, access, items)?;
+        Ok(Plan {
+            group,
+            dynamic: false,
+        })
     }
 
     #[doc(hidden)]
@@ -82,7 +105,7 @@ impl Validator {
         &self,
         errors: &mut Vec<FieldError>,
         target: FieldTarget<'_>,
-        spec: Spec,
+        plan: &Plan,
         context: &Context<'_>,
         access: &A,
         items: &I,
@@ -91,8 +114,7 @@ impl Validator {
         A: Access,
         I: Items + Value,
     {
-        let group = self.compile_spec(spec, true)?;
-        group
+        plan.group
             .execute_spec_with_items(errors, target, items, context, access, items)
             .await
             .map(|flow| flow == Flow::Stop)
@@ -122,20 +144,22 @@ impl Validator {
     }
 
     #[doc(hidden)]
-    pub async fn __validate_nested<T: Validate + Selective>(
-        &self,
-        errors: &mut Vec<FieldError>,
-        target: FieldTarget<'_>,
-        value: &T,
-        context: &Context<'_>,
-    ) -> Result<(), Error> {
-        let child = context.child(target.struct_field_name.as_ref());
-        match value.__validate_with_context(self, &child).await {
-            Ok(()) => {}
-            Err(nested) if nested.is_failed() => push_nested_errors(errors, target, nested),
-            Err(error) => return Err(error),
-        }
-        Ok(())
+    pub fn __validate_nested<'a, T: Validate + Selective>(
+        &'a self,
+        errors: &'a mut Vec<FieldError>,
+        target: FieldTarget<'a>,
+        value: &'a T,
+        context: &'a Context<'_>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send + 'a>> {
+        Box::pin(async move {
+            let child = context.child(target.struct_field_name.as_ref());
+            match value.__validate_with_context(self, &child).await {
+                Ok(()) => {}
+                Err(nested) if nested.is_failed() => push_nested_errors(errors, target, nested),
+                Err(error) => return Err(error),
+            }
+            Ok(())
+        })
     }
 
     #[doc(hidden)]
@@ -149,6 +173,8 @@ impl Validator {
         if let Some(value) = value {
             self.__validate_nested(errors, target, value, context)
                 .await?;
+        } else {
+            context.missing::<T>(target.struct_field_name());
         }
         Ok(())
     }

@@ -131,6 +131,17 @@ The Schema is resolved and compiled before user serialization, so
 `MissingSchema` or invalid Schema configuration cannot be hidden by a custom
 serializer failure.
 
+`check_serde` rejects NaN and infinite floats anywhere in the serialized
+data with `Error::InvalidData`. Real nulls and `None` keep their usual
+meaning. An `f32` uses its decimal representation. If you convert to
+`serde_json::Value` first, a non-finite number may already have become
+null and `check_map` cannot recover its original value.
+
+`Schema::from_json` rejects duplicate keys at every level. Schema compilation
+rejects ambiguous error paths even without a cross-field rule. For example,
+a literal `a.b` cannot coexist with child `b` under object `a`. Object arrays
+reserve indexed paths such as `rows[0].name`.
+
 ```rust
 use serde::Serialize;
 use halo::validator::prelude::*;

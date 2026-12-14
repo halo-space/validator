@@ -9,6 +9,12 @@
 - package name 使用 `halo-validator` 和 `halo-validator-derive`，Rust 导入名保持 `halo`。
 - 两个包均包含 `LICENSE-MIT` / `LICENSE-APACHE`。
 
+## 版本策略
+
+当前沿用 `0.5.x` 系列。修复、性能优化和保持现有用法的增量功能按补丁版本逐次发布。每次发布前检查公共 API、规则语义、默认行为和最低 Rust 版本。若现有用户需要改动代码或配置，先整理迁移影响，再单独评估是否升级次版本。
+
+主包和 derive 包使用同一版本号。主包精确依赖对应版本的 derive，避免生成代码和运行时接口错配。
+
 ## crates.io 用法
 
 ```toml

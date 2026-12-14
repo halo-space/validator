@@ -66,6 +66,21 @@ default; use `--no-default-features` for a smaller build.
 
 A validator binds one schema. A zero capacity disables tree caching. Any positive capacity retains the first successfully compiled tree. Expression, group, spec and regex caches evict the least recently used entry.
 
+Concurrent callers share the first successful schema compilation. The cold
+path releases its lock before awaiting any rule. A failure leaves the tree
+empty so a later request can retry.
+
+Derive prepares each rule before execution. A direct `dive` reuses the
+prepared rules across all items, so two rules on 1,024 strings make two
+spec lookups. A nested struct prepares its own rules per instance.
+Numeric comparisons cache the parsed bounds by representation and keep
+the original text for error reports. Field namespaces are rendered on demand.
+
+Alias expansion allows 32 levels and 4,096 checks per compiled group.
+Alias references, repeated uses and alternative branches count toward this
+limit. Shared subgroups preserve execution order and error multiplicity.
+Exceeding either limit returns `Error::InvalidRuleExpression`.
+
 New extension points belong in their domain module. The derive macro only emits
 field access and execution calls; rule implementations, signatures, errors, and
 Schema execution remain in the shared core.

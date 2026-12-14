@@ -36,6 +36,7 @@ pub mod valid {
 
 #[doc(hidden)]
 pub mod __private {
+    pub use super::derive::Plan;
     pub use crate::core::{
         Access, Context, FieldRef, Projection, RawParams, Resolve, Segment, Spec,
     };
@@ -169,6 +170,7 @@ pub struct Validator {
     compiled_cache: Cache<String, Arc<Group>>,
     spec_cache: Cache<cache::SpecKey, Arc<Group>>,
     schema_cache: OnceLock<Arc<Tree>>,
+    schema_gate: std::sync::Mutex<()>,
     metrics: Metrics,
 }
 
@@ -183,7 +185,7 @@ pub struct Stats {
     pub compiled_hits: u64,
     /// Compiled expression cache misses.
     pub compiled_misses: u64,
-    /// Spec compilation cache hits.
+    /// Spec compilation cache hits. A direct dive looks up each rule once per collection.
     pub spec_hits: u64,
     /// Spec compilation cache misses.
     pub spec_misses: u64,
@@ -279,6 +281,7 @@ impl Validator {
             compiled_cache: Cache::new(cache.compiled),
             spec_cache: Cache::new(cache.spec),
             schema_cache: OnceLock::new(),
+            schema_gate: std::sync::Mutex::new(()),
             metrics: Metrics::default(),
         }
     }
@@ -396,15 +399,17 @@ impl Validator {
     }
 
     /// Serializes a value to JSON and validates it against the configured schema.
+    /// Non-finite floating-point numbers return [Error::InvalidData].
     pub async fn check_serde<T>(&self, value: &T) -> Result<(), Error>
     where
         T: serde::Serialize + Sync + ?Sized,
     {
         let schema = self.schema.as_ref().ok_or(Error::MissingSchema)?;
         let tree = self.schema_tree(schema)?;
-        let data = serde_json::to_value(value).map_err(|error| Error::InvalidData {
-            reason: error.to_string(),
-        })?;
+        let data =
+            crate::schema::serialize::convert(value).map_err(|error| Error::InvalidData {
+                reason: error.to_string(),
+            })?;
         self.validate_data(&tree, &data).await
     }
 
