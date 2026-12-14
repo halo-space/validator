@@ -37,6 +37,15 @@ fn validation(c: &mut Criterion) {
         })
     });
 
+    let compiled = validator.compile::<&str>("required").unwrap();
+    c.bench_function("value/required_compiled", |bench| {
+        bench.iter(|| {
+            runtime
+                .block_on(compiled.check(black_box(&"value")))
+                .unwrap()
+        })
+    });
+
     #[cfg(feature = "format")]
     {
         let schema =

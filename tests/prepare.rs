@@ -1,0 +1,141 @@
+use halo::validator::prelude::*;
+use serde_json::{Value as Json, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering::Relaxed},
+};
+
+#[derive(Default)]
+struct Calls {
+    preflight: AtomicUsize,
+    checks: AtomicUsize,
+}
+
+struct Observed(Arc<Calls>);
+
+impl Rule for Observed {
+    fn validate_params(&self, _: &Field<'_>) -> Result<(), Error> {
+        self.0.preflight.fetch_add(1, Relaxed);
+        Ok(())
+    }
+
+    async fn check(&self, f: &Field<'_>) -> Result<bool, Error> {
+        tokio::task::yield_now().await;
+        self.0.checks.fetch_add(1, Relaxed);
+        Ok(f.value().required())
+    }
+}
+
+#[tokio::test]
+async fn compiled_handles_survive_eviction_and_share_only_configuration() {
+    let calls = Arc::new(Calls::default());
+    let v = Validator::from(Config::new().cache(1))
+        .rule("observed", Observed(calls.clone()))
+        .unwrap()
+        .alias("title", "observed,length(min=2)")
+        .unwrap();
+    let plan: Compiled<String> = v.compile("title").unwrap();
+    assert_eq!(calls.preflight.load(Relaxed), 1);
+    assert_eq!(calls.checks.load(Relaxed), 0);
+    v.compile::<u32>("min=2").unwrap();
+    let before = v.stats();
+    plan.check(&"valid".to_owned()).await.unwrap();
+    assert_eq!(v.stats(), before);
+    drop(v);
+    let copy = plan.clone();
+    let ok = tokio::spawn(async move { copy.check(&"valid".to_owned()).await });
+    let e = plan.check(&String::new()).await.unwrap_err();
+    ok.await.unwrap().unwrap();
+    let fields = e.fields().unwrap();
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].namespace().as_str(), "$value");
+    assert_eq!(fields[0].rule(), "title");
+    assert_eq!(fields[1].reason(), "length");
+    assert_eq!(fields[1].params().text("min"), Some("2"));
+    assert_eq!(calls.preflight.load(Relaxed), 1);
+    assert_eq!(calls.checks.load(Relaxed), 3);
+}
+
+#[test]
+fn startup_rejects_bad_rules_even_in_skippable_branches() {
+    let v = Validator::new().alias("bad", "required|gte=abc").unwrap();
+    assert!(matches!(
+        v.compile::<String>("missing"),
+        Err(Error::UnknownRule { .. })
+    ));
+    assert!(matches!(
+        v.compile::<String>("eq_field=other"),
+        Err(Error::MissingFieldContext { .. })
+    ));
+    for expr in [
+        "bad",
+        "omitempty,min=-1",
+        "range(min=10,max=1)",
+        "required(a=1)",
+    ] {
+        assert!(
+            matches!(
+                v.compile::<Option<u32>>(expr),
+                Err(Error::InvalidRuleExpression { .. })
+            ),
+            "{expr}"
+        );
+    }
+    // The expression cache is shared across types, semantic checks are per input type.
+    v.compile::<i32>("min=-1").unwrap();
+    assert!(v.compile::<u32>("min=-1").is_err());
+    #[cfg(feature = "format")]
+    assert!(matches!(
+        v.compile::<String>("regex=["),
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+}
+
+#[tokio::test]
+async fn dynamic_preflight_follows_input_and_handles_do_not_need_cache() {
+    let v = Validator::from(Config::new().cache(0));
+    let plan = v.compile::<Json>("min=2").unwrap();
+    plan.check(&json!("ok")).await.unwrap();
+    assert!(plan.check(&json!(1)).await.unwrap_err().is_failed());
+    assert!(matches!(
+        plan.check(&json!(false)).await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    assert_eq!(v.stats().compiled_misses, 1);
+    assert_eq!(v.stats().compiled_hits, 0);
+    plan.check(&json!(2.0)).await.unwrap();
+}
+
+#[tokio::test]
+async fn prepare_checks_schema_and_warms_enabled_cache() {
+    assert!(matches!(
+        Validator::new().prepare(),
+        Err(Error::MissingSchema)
+    ));
+    let broken = Schema::from_yaml("fields:\n  age: {type: uint, rules: [{min: -1}]}").unwrap();
+    assert!(matches!(
+        Validator::with_schema(broken).prepare(),
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    let schema =
+        Schema::from_yaml("fields:\n  enabled: {type: boolean, rules: [observed]}").unwrap();
+    for capacity in [0, 1] {
+        let calls = Arc::new(Calls::default());
+        let config = Config::new().schema_cache(capacity);
+        let v = Validator::with_schema(config.bind(schema.clone()));
+        assert!(matches!(v.prepare(), Err(Error::UnknownRule { .. })));
+        let v = v.rule("observed", Observed(calls.clone())).unwrap();
+        v.prepare().unwrap();
+        assert_eq!(calls.preflight.load(Relaxed), 1);
+        assert_eq!(calls.checks.load(Relaxed), 0);
+        let data = json!({"enabled":false});
+        v.check_map(&data).await.unwrap();
+        v.check_serde(&data).await.unwrap();
+        assert_eq!(
+            calls.preflight.load(Relaxed),
+            if capacity == 0 { 3 } else { 1 }
+        );
+        assert_eq!(calls.checks.load(Relaxed), 2);
+        assert_eq!(v.stats().schema_hits, if capacity == 0 { 0 } else { 2 });
+    }
+}

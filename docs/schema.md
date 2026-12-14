@@ -123,6 +123,16 @@ projected by a single or compound unique rule violates a child field type,
 unique skips that complete item key and the child reports its indexed `type`
 error; malformed input is not reclassified as invalid rule configuration.
 
+Call `validator.prepare()?` during startup to validate and cache the bound
+schema. Parsing rejects declarations beyond 32 child scopes. A smaller
+`Config::depth` is checked when compiling the schema. Each object or array
+with declared `fields` counts as one scope. Parser limits also apply.
+
+`check_serde` limits recursive serialization to 128 adapter frames,
+including wrappers and containers in undeclared data. Exceeding this
+limit returns `Error::InvalidData`. Custom serializers remain responsible
+for recursion internal to their own code.
+
 If the data already implements `serde::Serialize`, use `check_serde(...)`.
 Schema field names follow the serialized data shape, including
 `serde(rename)`, `serde(rename_all)`, `serde(skip_serializing_if)`, and

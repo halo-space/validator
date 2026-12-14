@@ -152,7 +152,7 @@ impl Validator {
         context: &'a Context<'_>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send + 'a>> {
         Box::pin(async move {
-            let child = context.child(target.struct_field_name.as_ref());
+            let child = context.child(target.struct_field_name(), self.config.depth)?;
             match value.__validate_with_context(self, &child).await {
                 Ok(()) => {}
                 Err(nested) if nested.is_failed() => push_nested_errors(errors, target, nested),

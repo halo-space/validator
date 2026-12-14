@@ -92,6 +92,41 @@ parentheses, unclosed quotes, and dangling escapes return
 `Error::InvalidRuleExpression`. Inside quoted parameters, `\\` escapes the next
 character, so use `\\\\` when the parameter itself needs one backslash.
 
+## Preparing rules at startup
+
+Compile a single-value expression once and keep the returned `Compiled<V>`.
+Use `prepare()` on a validator with a bound schema to catch configuration
+errors before accepting requests. Both operations are synchronous and
+invoke parameter checks without running `Rule::check`.
+
+```rust
+use halo::validator::prelude::*;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let schema = Schema::from_json(r#"{"fields":{"qty":{"type":"uint","rules":["min=1"]}}}"#)?;
+    let config = Config::default().depth(8);
+    let validator = Validator::with_schema(config.bind(schema));
+
+    let qty = validator.compile::<u32>("min=1")?;
+    validator.prepare()?;
+
+    qty.check(&3).await?;
+    validator.check_map(&serde_json::json!({"qty": 3})).await?;
+    Ok(())
+}
+```
+
+A compiled handle keeps the rule group alive even with caching disabled.
+Cloning the handle shares the group. Each `check` gets a fresh time and
+error list. For inputs such as `serde_json::Value` the concrete kind can
+vary, so validation repeats type-specific preflight for each input.
+
+`prepare()` returns `Error::MissingSchema` without a bound schema.
+A zero schema cache capacity makes preparation a configuration check only.
+With caching enabled, the prepared tree serves both `check_map` and
+`check_serde`. The ordinary `value` and schema methods still compile on demand.
+
 ## Nested Structs
 
 Nested validation is explicit. Use `nested` when a child struct should run its
@@ -124,6 +159,15 @@ Collection indices must exist in the data. Recursive trees can use
 `required` checks that a value is present. A boolean `false` is still present,
 so `#[validate(required)] enabled: bool` passes when `enabled == false`; use
 `isdefault` when the boolean must be its default value.
+
+The root is depth 0. Each visited nested struct or nested schema object
+adds one level, including an object reached through a collection. Siblings
+share the same level. `Config::depth(8)` allows eight levels. The default
+and hard maximum are 32. A limit of zero allows only the root scope.
+Struct validation returns `Error::InvalidData` when entering an over-limit
+child. Absent or unselected children do not consume a level. Schema
+compilation checks all declared child scopes, including empty `fields`,
+and reports `Error::InvalidSchema` before reading input.
 
 ## Collection Dive
 

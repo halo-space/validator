@@ -84,6 +84,10 @@ fields:
 
 元素字段错误使用 `users[0].email` namespace；包括 `null` 在内的非对象元素使用 `users[0]` namespace 返回 `type` 错误。`unique: email` 是单字段列表简写。如果单字段或复合字段投影到的输入不符合子字段类型，unique 会跳过该元素的完整键，由子字段返回带索引的 `type` 错误；错误输入不会被误判成规则配置错误。
 
+可在启动时执行 `validator.prepare()?` 检查并缓存已绑定的 Schema。解析时最多允许 32 层子作用域，编译时再检查 `Config::depth` 配置的更低上限。每个声明了 `fields` 的对象或数组计为一层。底层解析器的限制也会生效。
+
+`check_serde` 对序列化适配器的递归调用另设 128 层上限，包括未声明数据中的容器和包装层，超限返回 `Error::InvalidData`。自定义序列化代码内部的递归由实现者负责。
+
 如果数据已经实现了 `serde::Serialize`，可以直接使用 `check_serde(...)`。
 Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`serde(rename_all)`、`serde(skip_serializing_if)` 和 `serde(flatten)`。
 `check_serde` 会先取得并编译 Schema，再调用用户的序列化实现，因此 `MissingSchema` 或非法 Schema 配置不会被自定义 serializer 错误遮住。

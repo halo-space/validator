@@ -2,7 +2,9 @@
 
 use std::time::SystemTime;
 
-use super::{Fields, Namespace, Selection};
+use super::{Error, Fields, Namespace, Selection};
+
+pub(crate) const MAX_DEPTH: usize = 32;
 
 #[doc(hidden)]
 #[derive(Clone)]
@@ -10,6 +12,7 @@ pub struct Context<'a> {
     now: SystemTime,
     selection: Selection<'a>,
     prefix: String,
+    depth: usize,
 }
 
 impl Context<'_> {
@@ -18,6 +21,7 @@ impl Context<'_> {
             now: SystemTime::now(),
             selection: Selection::Full,
             prefix: String::new(),
+            depth: 0,
         }
     }
 
@@ -26,6 +30,7 @@ impl Context<'_> {
             now: SystemTime::now(),
             selection: Selection::Partial(fields),
             prefix: String::new(),
+            depth: 0,
         }
     }
 
@@ -34,6 +39,7 @@ impl Context<'_> {
             now: SystemTime::now(),
             selection: Selection::Except(fields),
             prefix: String::new(),
+            depth: 0,
         }
     }
 
@@ -42,6 +48,7 @@ impl Context<'_> {
             now: SystemTime::now(),
             selection: Selection::Filter(filter),
             prefix: String::new(),
+            depth: 0,
         }
     }
 
@@ -66,8 +73,17 @@ impl Context<'_> {
         self.selection.is_full()
     }
 
-    pub fn child(&self, field: &str) -> Self {
-        Self {
+    pub(crate) fn child(&self, field: &str, limit: usize) -> Result<Self, Error> {
+        if self.depth >= limit {
+            return Err(Error::InvalidData {
+                reason: format!(
+                    "nested validation exceeds depth limit {limit} at '{}'",
+                    self.path(field)
+                ),
+            });
+        }
+        Ok(Self {
+            depth: self.depth + 1,
             now: self.now,
             selection: self.selection,
             prefix: match self.selection {
@@ -76,7 +92,7 @@ impl Context<'_> {
                     self.path(field)
                 }
             },
-        }
+        })
     }
 
     pub fn now(&self) -> SystemTime {
@@ -119,11 +135,11 @@ mod tests {
     fn child_context_matches_collection_indices() {
         let fields = Fields::new(["items[0].email"]);
         let context = Context::partial(&fields);
-        let item = context.child("items[0]");
+        let item = context.child("items[0]", 1).unwrap();
 
         assert!(item.active());
         assert!(item.includes("email"));
         assert!(!item.includes("name"));
-        assert!(!context.child("items[1]").active());
+        assert!(!context.child("items[1]", 1).unwrap().active());
     }
 }

@@ -84,6 +84,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 单值校验失败时，错误的 namespace 和 field 都是 `$value`。
 运行时规则表达式采用严格语法：空规则、空 alternative、括号不平衡、引号未闭合或悬空转义都会返回 `Error::InvalidRuleExpression`。引号内的 `\\` 用来转义下一个字符；参数本身需要一个反斜杠时应写成 `\\\\`。
 
+## 启动时预编译
+
+对反复使用的单值规则，保留 `compile::<T>()` 返回的 `Compiled<T>`。对已绑定的 Schema，调用 `prepare()`，便于在接收请求前发现配置错误。这两步同步检查参数，均不会执行 `Rule::check`。
+
+```rust
+use halo::validator::prelude::*;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let schema = Schema::from_json(r#"{"fields":{"qty":{"type":"uint","rules":["min=1"]}}}"#)?;
+    let config = Config::default().depth(8);
+    let validator = Validator::with_schema(config.bind(schema));
+
+    let qty = validator.compile::<u32>("min=1")?;
+    validator.prepare()?;
+
+    qty.check(&3).await?;
+    validator.check_map(&serde_json::json!({"qty": 3})).await?;
+    Ok(())
+}
+```
+
+即使缓存关闭或条目被淘汰，编译结果也能继续使用。克隆的对象共享规则组，每次 `check` 都有独立的时间和错误列表。`serde_json::Value` 等动态类型还会按每次输入的实际类型预检参数。
+
+未绑定 Schema 时调用 `prepare()` 会返回 `Error::MissingSchema`。关闭 Schema 缓存后，预编译仅用于检查配置。开启缓存后，`check_map` 和 `check_serde` 共用预编译结果。原有单值和 Schema 校验方法仍支持按需编译。
+
 ## 嵌套结构体
 
 嵌套校验必须显式声明。只有写了 `nested`，子结构体才会执行自己的 `Validate` 实现。
@@ -111,6 +137,8 @@ struct User {
 `required` 表示值已经提供。布尔字段的 `false` 也是一个已提供的值，因此
 `#[validate(required)] enabled: bool` 在 `enabled == false` 时会通过；如果需要检查
 布尔字段是否为默认值，应使用 `isdefault`。
+
+根节点为第 0 层。每进入一个嵌套结构体或 Schema 子对象增加一层，集合中的对象也只增加一层。兄弟节点互不影响。`Config::depth(8)` 允许进入 8 层，默认值和硬上限均为 32，设置为 0 只允许根作用域。结构体校验遇到超限子节点返回 `Error::InvalidData`，缺失或未选中的子节点不占层数。Schema 会在编译时检查所有声明的子作用域，包括空的 `fields`，超限返回 `Error::InvalidSchema`。
 
 ## 集合 Dive
 

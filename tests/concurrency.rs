@@ -24,7 +24,7 @@ impl Rule for Observe {
 }
 
 #[test]
-fn concurrent_schema_compilation_runs_once() {
+fn startup_and_concurrent_data_share_schema_compilation() {
     let schema = Schema::from_yaml("fields:\n  v: {type: string, rules: [observe]}").unwrap();
     let v = Validator::with_schema(schema)
         .rule("observe", Observe)
@@ -33,14 +33,20 @@ fn concurrent_schema_compilation_runs_once() {
         PREFLIGHT.store(0, Relaxed);
         let start = Barrier::new(8);
         thread::scope(|s| {
-            for _ in 0..8 {
-                s.spawn(|| {
+            for index in 0..8 {
+                let start = &start;
+                let v = &v;
+                s.spawn(move || {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .build()
                         .unwrap();
                     let data = serde_json::json!({"v":"test"});
                     start.wait();
-                    runtime.block_on(v.check_map(&data)).unwrap();
+                    match index % 3 {
+                        0 => v.prepare().unwrap(),
+                        1 => runtime.block_on(v.check_map(&data)).unwrap(),
+                        _ => runtime.block_on(v.check_serde(&data)).unwrap(),
+                    }
                 });
             }
         });

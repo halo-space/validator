@@ -53,6 +53,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+见[启动时预编译](docs/guide.zh-CN.md#启动时预编译)。使用 `compile::<T>()` 复用单值规则，用 `prepare()` 预热已绑定的 Schema。自 0.5.2 起，嵌套子作用域最多 32 层，可通过 `Config::depth` 收紧。
+
 ## 从 0.4 迁移
 
 - 将根级类型导入和 `halo::prelude::*` 改为 `use halo::validator::prelude::*;`。

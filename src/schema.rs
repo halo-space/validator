@@ -40,6 +40,7 @@ pub struct Schema {
 #[derive(Debug)]
 struct Inner {
     id: String,
+    depth: usize,
     fields: BTreeMap<String, FieldDef>,
 }
 
@@ -72,7 +73,13 @@ impl Schema {
         Self::from_value(value)
     }
 
-    pub(crate) fn compile(&self, registry: &Registry) -> Result<Tree, Error> {
+    pub(crate) fn compile(&self, registry: &Registry, limit: usize) -> Result<Tree, Error> {
+        if self.inner.depth > limit {
+            return Err(invalid(format!(
+                "schema depth {} exceeds depth limit {limit}",
+                self.inner.depth
+            )));
+        }
         Tree::compile(&self.inner.fields, registry)
     }
 
@@ -81,17 +88,26 @@ impl Schema {
             .as_object()
             .ok_or_else(|| invalid("schema must be an object"))?;
         reject_unknown_keys(object, &["fields"], "schema")?;
-        let id = fingerprint(&value);
+        let mut depth = 0;
         let fields = object
             .get("fields")
             .and_then(JsonValue::as_object)
             .ok_or_else(|| invalid("schema must contain object 'fields'"))?
             .iter()
-            .map(|(name, field)| Ok((name.clone(), FieldDef::from_value(name, field)?)))
+            .map(|(name, field)| {
+                Ok((
+                    name.clone(),
+                    FieldDef::from_value(name, field, 0, &mut depth)?,
+                ))
+            })
             .collect::<Result<BTreeMap<_, _>, Error>>()?;
 
         Ok(Self {
-            inner: Arc::new(Inner { id, fields }),
+            inner: Arc::new(Inner {
+                id: fingerprint(&value),
+                fields,
+                depth,
+            }),
         })
     }
 }
@@ -153,7 +169,12 @@ struct FieldDef {
 }
 
 impl FieldDef {
-    fn from_value(name: &str, value: &JsonValue) -> Result<Self, Error> {
+    fn from_value(
+        name: &str,
+        value: &JsonValue,
+        level: usize,
+        depth: &mut usize,
+    ) -> Result<Self, Error> {
         let object = value
             .as_object()
             .ok_or_else(|| invalid(format!("field '{name}' must be an object")))?;
@@ -168,7 +189,16 @@ impl FieldDef {
             &format!("field '{name}'"),
         )?;
         let fields = match object.get("fields") {
-            Some(fields) => Fields::Declared(parse_fields(name, fields)?),
+            Some(fields) => {
+                if level >= crate::core::MAX_DEPTH {
+                    return Err(invalid(format!(
+                        "schema exceeds depth limit {} at '{name}'",
+                        crate::core::MAX_DEPTH
+                    )));
+                }
+                *depth = (*depth).max(level + 1);
+                Fields::Declared(parse_fields(name, fields, level + 1, depth)?)
+            }
             None => Fields::Absent,
         };
         let ty = object

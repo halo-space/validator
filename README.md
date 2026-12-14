@@ -55,6 +55,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+See [startup preparation](docs/guide.md#preparing-rules-at-startup) to
+reuse typed expressions with `compile::<T>()` and warm a bound schema with
+`prepare()`. Version 0.5.2 limits nested child scopes to 32 by default.
+Use `Config::depth` to lower the limit.
+
 ## Migrating from 0.4
 
 - Replace crate-root type imports and `halo::prelude::*` with `use halo::validator::prelude::*;`.

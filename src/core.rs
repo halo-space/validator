@@ -21,6 +21,7 @@ pub use access::{Access, FieldRef};
 pub use access::{ItemVisitor, Items, Projection, Resolve, Segment};
 #[doc(hidden)]
 pub use context::Context;
+pub(crate) use context::MAX_DEPTH;
 pub use error::{Error, FieldError};
 pub use field::Field;
 pub use namespace::Namespace;

@@ -3,14 +3,15 @@ use std::sync::{Arc, OnceLock};
 
 use crate::core::{CAPACITY, Cache, Context, Expr, Fields, Group, Registry};
 use crate::schema::Tree;
-use crate::target::FieldTarget;
 use crate::traits::Selective;
 
 mod cache;
+mod compiled;
 mod derive;
 
 /// Common types and traits for `use halo::validator::prelude::*;`.
 pub mod prelude {
+    pub use super::compiled::Compiled;
     pub use super::{Config, Stats, Validator};
     pub use crate::core::{
         Error, Field, FieldError, FloatKind, IntKind, Kind, Namespace, Number, Param, Params, Rule,
@@ -48,6 +49,7 @@ pub mod __private {
 pub struct Config {
     pub(crate) registry: Registry,
     cache: Limits,
+    depth: usize,
 }
 
 /// A schema paired with its rule registry and cache settings by [Config::bind].
@@ -83,6 +85,7 @@ impl Config {
         crate::rules::load_aliases(&mut registry)?;
         Ok(Self {
             registry,
+            depth: crate::core::MAX_DEPTH,
             cache: Limits {
                 expression: CAPACITY,
                 compiled: CAPACITY,
@@ -118,6 +121,14 @@ impl Config {
             config: self,
             schema,
         }
+    }
+
+    /// Limits nested validation to this many child scopes per branch.
+    /// The root is depth zero. An object or object-array child counts as one.
+    /// Values above the default hard limit of 32 are capped at 32.
+    pub fn depth(mut self, limit: usize) -> Self {
+        self.depth = limit.min(crate::core::MAX_DEPTH);
+        self
     }
 
     /// Sets the capacity shared by expression, group, spec, and schema caches.
@@ -378,23 +389,18 @@ impl Validator {
         value: &V,
         rules: impl AsRef<str> + Send,
     ) -> Result<(), Error> {
-        let group = self.compile(rules.as_ref())?;
-        let mut errors = Vec::new();
-        let target = FieldTarget::value();
-        let context = Context::new();
-        group.execute(&mut errors, target, value, &context).await?;
+        self.group(rules.as_ref())?.value(value, true).await
+    }
 
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(Error::failed(errors))
-        }
+    /// Compiles the bound schema and checks rule parameters without validating data.
+    /// With schema caching disabled, later checks compile the schema again.
+    pub fn prepare(&self) -> Result<(), Error> {
+        self.schema_tree().map(|_| ())
     }
 
     /// Validates a JSON object against the configured schema.
     pub async fn check_map(&self, value: &serde_json::Value) -> Result<(), Error> {
-        let schema = self.schema.as_ref().ok_or(Error::MissingSchema)?;
-        let tree = self.schema_tree(schema)?;
+        let tree = self.schema_tree()?;
         self.validate_data(&tree, value).await
     }
 
@@ -404,8 +410,7 @@ impl Validator {
     where
         T: serde::Serialize + Sync + ?Sized,
     {
-        let schema = self.schema.as_ref().ok_or(Error::MissingSchema)?;
-        let tree = self.schema_tree(schema)?;
+        let tree = self.schema_tree()?;
         let data =
             crate::schema::serialize::convert(value).map_err(|error| Error::InvalidData {
                 reason: error.to_string(),

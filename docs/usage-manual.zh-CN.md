@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.1" }
+halo = { package = "halo-validator", version = "=0.5.2" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -308,6 +308,32 @@ async fn main() -> Result<(), Error> {
     Ok(())
 }
 ```
+
+### 启动检查和递归限制
+
+先完成 Provider、规则和别名注册。启动时调用 `compile::<T>()` 检查单值表达式，保留返回值供请求复用。调用 `prepare()` 可以提前发现已绑定 Schema 的错误并预热缓存。两者都不会执行实际校验。
+
+```rust
+use halo::validator::prelude::*;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let schema = Schema::from_json(r#"{"fields":{"qty":{"type":"uint","rules":["min=1"]}}}"#)?;
+    let config = Config::default().depth(8);
+    let validator = Validator::with_schema(config.bind(schema));
+
+    let qty = validator.compile::<u32>("min=1")?;
+    validator.prepare()?;
+
+    qty.check(&3).await?;
+    validator.check_map(&serde_json::json!({"qty": 3})).await?;
+    Ok(())
+}
+```
+
+根节点为第 0 层。每进入一个嵌套结构体或 Schema 子对象增加一层，集合中的对象也只增加一层。兄弟节点互不影响。`Config::depth(8)` 允许进入 8 层，默认值和硬上限均为 32，设置为 0 只允许根作用域。结构体校验遇到超限子节点返回 `Error::InvalidData`，缺失或未选中的子节点不占层数。Schema 会在编译时检查所有声明的子作用域，包括空的 `fields`，超限返回 `Error::InvalidSchema`。
+
+`check_serde` 需要先序列化输入。为防止极深的输入在校验前耗尽栈，序列化适配器另设 128 层调用上限，计入容器、可选值等包装层。仅在适配器接收到序列化调用时计数，自定义实现内部的递归由实现者负责。
 
 生产构建建议固定具体版本，并提交 `Cargo.lock`，避免依赖内容无提示变化。
 

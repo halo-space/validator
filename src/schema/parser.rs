@@ -6,14 +6,24 @@ use super::FieldDef;
 use crate::Error;
 use crate::core::{Expr, Spec, parse_expression};
 
-pub(super) fn fields(parent: &str, value: &JsonValue) -> Result<BTreeMap<String, FieldDef>, Error> {
+pub(super) fn fields(
+    parent: &str,
+    value: &JsonValue,
+    level: usize,
+    depth: &mut usize,
+) -> Result<BTreeMap<String, FieldDef>, Error> {
     let object = value
         .as_object()
         .ok_or_else(|| invalid(format!("field '{parent}' nested fields must be an object")))?;
 
     object
         .iter()
-        .map(|(name, field)| Ok((name.clone(), FieldDef::from_value(name, field)?)))
+        .map(|(name, field)| {
+            Ok((
+                name.clone(),
+                FieldDef::from_value(name, field, level, depth)?,
+            ))
+        })
         .collect()
 }
 

@@ -5,18 +5,32 @@ use crate::target::FieldTarget;
 use super::model::{Check, CheckOutput, Execution, FieldMeta, Flow, Group, Scope, Step};
 
 impl Group {
-    pub(crate) async fn execute<V: Value>(
-        &self,
-        errors: &mut Vec<FieldError>,
-        target: FieldTarget<'_>,
-        value: &V,
-        context: &Context<'_>,
-    ) -> Result<(), Error> {
-        let target = FieldMeta::new(target);
-        self.declared_params::<V>(&target, Some(value), context, Scope::default())?;
-        self.run(errors, &target, value, context, None, Scope::default())
-            .await
-            .map(|_| ())
+    pub(crate) fn prepare<V: Value>(&self) -> Result<(), Error> {
+        let target = FieldMeta::new(FieldTarget::value());
+        self.declared_params::<V>(&target, None, &Context::new(), Scope::default())
+    }
+
+    pub(crate) async fn value<V: Value>(&self, value: &V, preflight: bool) -> Result<(), Error> {
+        let target = FieldMeta::new(FieldTarget::value());
+        let context = Context::new();
+        if preflight {
+            self.declared_params::<V>(&target, Some(value), &context, Scope::default())?;
+        }
+        let mut errors = Vec::new();
+        self.run(
+            &mut errors,
+            &target,
+            value,
+            &context,
+            None,
+            Scope::default(),
+        )
+        .await?;
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::failed(errors))
+        }
     }
 
     pub(crate) async fn execute_spec<V: Value, A: Access>(

@@ -3,14 +3,23 @@
 use serde::ser::{self, Error as _, Serialize, Serializer};
 
 pub(crate) fn convert<T: Serialize + ?Sized>(data: &T) -> serde_json::Result<serde_json::Value> {
-    serde_json::to_value(Checked(data))
+    serde_json::to_value(Checked(data, 0))
 }
 
-struct Checked<T>(T);
+// Serialization precedes schema traversal. Count wrapper and container
+// calls separately from logical object scopes, including undeclared data.
+const MAX_FRAMES: usize = 128;
+
+struct Checked<T>(T, usize);
 
 impl<T: Serialize + ?Sized> Serialize for Checked<&T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(Checked(serializer))
+        if self.1 >= MAX_FRAMES {
+            return Err(S::Error::custom(format_args!(
+                "serialization exceeds depth limit of {MAX_FRAMES} frames"
+            )));
+        }
+        self.0.serialize(Checked(serializer, self.1 + 1))
     }
 }
 
@@ -26,7 +35,7 @@ macro_rules! container {
     ($($ty:ident => $method:ident($($arg:ident: $arg_ty:ty),*)),*) => {$(
         type $ty = Checked<S::$ty>;
         fn $method(self, $($arg: $arg_ty),*) -> Result<Self::$ty, Self::Error> {
-            self.0.$method($($arg),*).map(Checked)
+            self.0.$method($($arg),*).map(|inner| Checked(inner, self.1))
         }
     )*};
 }
@@ -69,14 +78,14 @@ impl<S: Serializer> Serializer for Checked<S> {
         self.0.serialize_f64(v)
     }
     fn serialize_some<T: Serialize + ?Sized>(self, v: &T) -> Result<Self::Ok, Self::Error> {
-        self.0.serialize_some(&Checked(v))
+        self.0.serialize_some(&Checked(v, self.1))
     }
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
         name: &'static str,
         v: &T,
     ) -> Result<Self::Ok, Self::Error> {
-        self.0.serialize_newtype_struct(name, &Checked(v))
+        self.0.serialize_newtype_struct(name, &Checked(v, self.1))
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
         self,
@@ -86,7 +95,7 @@ impl<S: Serializer> Serializer for Checked<S> {
         v: &T,
     ) -> Result<Self::Ok, Self::Error> {
         self.0
-            .serialize_newtype_variant(name, index, variant, &Checked(v))
+            .serialize_newtype_variant(name, index, variant, &Checked(v, self.1))
     }
     fn is_human_readable(&self) -> bool {
         self.0.is_human_readable()
@@ -99,7 +108,7 @@ macro_rules! compound {
             type Ok = C::Ok;
             type Error = C::Error;
             $(fn $method<T: Serialize + ?Sized>(&mut self, $($arg: $ty,)* v: &T) -> Result<(),Self::Error> {
-                self.0.$method($($arg,)* &Checked(v))
+                self.0.$method($($arg,)* &Checked(v, self.1))
             })+
             fn end(self) -> Result<Self::Ok, Self::Error> { self.0.end() }
         }
