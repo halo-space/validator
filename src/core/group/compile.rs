@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::model::{Check, Group, Mode, Step};
+use super::model::{Action, Check, Group, Leaf, Mode, Step};
 use crate::core::{Entry, Error, Expr, Params, RawParams, Registry, Signature, Spec};
 
 // Per compiled expression, including alternative branches and repeated uses.
@@ -119,9 +119,25 @@ impl Group {
             mode,
             &mut Expansion::default(),
         )?;
-        Ok(Self {
-            steps: vec![Step::Check(check)],
-        })
+        let mut steps = Vec::with_capacity(1);
+        Self::append(&mut steps, check);
+        Ok(Self::new(steps))
+    }
+
+    fn append(steps: &mut Vec<Step>, check: Check) {
+        match check {
+            Check::Direct(leaf) => steps.push(Step {
+                display: None,
+                action: Arc::new(Action::Single(leaf)),
+            }),
+            Check::Alias { name, group } => {
+                let display = Arc::<str>::from(name);
+                steps.extend(group.steps.iter().map(|step| Step {
+                    display: Some(Arc::clone(&display)),
+                    action: Arc::clone(&step.action),
+                }));
+            }
+        }
     }
 
     fn build(
@@ -130,17 +146,14 @@ impl Group {
         mode: Mode,
         aliases: &mut Expansion<'_>,
     ) -> Result<Self, Error> {
-        let mut steps = Vec::new();
+        let mut steps = Vec::with_capacity(exprs.len().min(MAX_CHECKS));
 
         for expr in exprs {
             if let Some(spec) = expr.single() {
-                steps.push(Step::Check(Self::build_check(
-                    spec.name(),
-                    spec.params(),
-                    registry,
-                    mode,
-                    aliases,
-                )?));
+                Self::append(
+                    &mut steps,
+                    Self::build_check(spec.name(), spec.params(), registry, mode, aliases)?,
+                );
                 continue;
             }
 
@@ -156,11 +169,14 @@ impl Group {
                     .map(|spec| spec.name())
                     .collect::<Vec<_>>()
                     .join("|");
-                steps.push(Step::Any { checks, reason });
+                steps.push(Step {
+                    display: None,
+                    action: Arc::new(Action::Any { checks, reason }),
+                });
             }
         }
 
-        Ok(Self { steps })
+        Ok(Self::new(steps))
     }
 
     fn build_check(
@@ -173,7 +189,7 @@ impl Group {
         aliases.charge(name, 1, 0)?;
         if name == "omitempty" {
             Signature::none().bind(name, params)?;
-            return Ok(Check::OmitEmpty);
+            return Ok(Check::Direct(Leaf::OmitEmpty));
         }
 
         match registry.get(name) {
@@ -193,11 +209,11 @@ impl Group {
                         name: name.to_owned(),
                     });
                 }
-                Ok(Check::Rule {
+                Ok(Check::Direct(Leaf::Rule {
                     name: name.to_owned(),
                     params,
                     handler: handler.clone(),
-                })
+                }))
             }
             Some(Entry::Alias(exprs)) => {
                 if !params.is_empty() {

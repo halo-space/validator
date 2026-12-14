@@ -2,7 +2,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::core::{Context, Group};
+use crate::core::{Cached, Context, Group};
 use crate::{Error, Value};
 
 use super::Validator;
@@ -10,7 +10,7 @@ use super::Validator;
 /// A typed, reusable single-value rule group returned by [Validator::compile].
 /// Clones share the rules and remain valid after cache eviction or validator drop.
 pub struct Compiled<V> {
-    group: Arc<Group>,
+    group: Arc<Cached<Arc<str>, Group>>,
     fail_fast: bool,
     input: PhantomData<fn(&V)>,
 }

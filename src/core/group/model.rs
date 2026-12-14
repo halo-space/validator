@@ -1,13 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
-use crate::core::{Access, Context, Items, Kind, Namespace, Params, Value};
+use crate::core::{Access, Items, Kind, Namespace, Params, Value};
 use crate::target::FieldTarget;
-
-pub(super) struct Execution<'a, 'b, 'c> {
-    pub(super) context: &'a Context<'c>,
-    pub(super) display_rule: Option<&'a str>,
-    pub(super) scope: Scope<'b>,
-}
 
 pub(crate) struct FieldMeta<'a> {
     pub(crate) target: FieldTarget<'a>,
@@ -32,26 +26,64 @@ pub(super) struct Scope<'a> {
 #[derive(Clone)]
 pub(crate) struct Group {
     pub(super) steps: Vec<Step>,
+    pub(super) prepared: Option<OnceLock<Kind>>,
 }
 
+// Ordinary aliases share the bound actions and only replace the display name.
+// An alias inside an alternative retains a group boundary for local failures.
 #[derive(Clone)]
-pub(super) enum Step {
-    Check(Check),
+pub(super) struct Step {
+    pub(super) display: Option<Arc<str>>,
+    pub(super) action: Arc<Action>,
+}
+
+pub(super) enum Action {
+    Single(Leaf),
     Any { checks: Vec<Check>, reason: String },
 }
 
-#[derive(Clone)]
 pub(super) enum Check {
+    Direct(Leaf),
+    Alias { name: String, group: Arc<Group> },
+}
+
+pub(super) enum Leaf {
     Rule {
         name: String,
         params: Params,
         handler: crate::rules::Handler,
     },
-    Alias {
-        name: String,
-        group: Arc<Group>,
-    },
     OmitEmpty,
+}
+
+impl Leaf {
+    fn reusable(&self) -> bool {
+        !matches!(
+            self,
+            Self::Rule {
+                handler: crate::rules::Handler::Erased(_),
+                ..
+            }
+        )
+    }
+}
+
+impl Group {
+    pub(super) fn new(steps: Vec<Step>) -> Self {
+        // Only concrete built-ins depend solely on the bound parameters and
+        // declared kind. Extensions can observe siblings, time and call order.
+        let reusable = steps.iter().all(|step| match step.action.as_ref() {
+            Action::Single(leaf) => leaf.reusable(),
+            Action::Any { checks, .. } => checks.iter().all(|check| match check {
+                Check::Direct(leaf) => leaf.reusable(),
+                Check::Alias { group, .. } => group.prepared.is_some(),
+            }),
+        });
+        Self {
+            steps,
+            prepared: reusable.then(OnceLock::new),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

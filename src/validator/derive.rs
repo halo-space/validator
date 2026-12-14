@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use crate::core::{Access, Context, Flow, Group, Items, Spec};
+use crate::core::{Access, Cached, Context, Flow, Group, Items, Spec};
 use crate::target::{FieldTarget, push_nested_errors};
 use crate::traits::{Selective, Validate};
 use crate::{Error, FieldError, Kind, Params, Value, field_error, valid};
 
-use super::Validator;
+use super::{Validator, cache::SpecKey};
 
 #[doc(hidden)]
 pub struct Plan {
-    group: Arc<Group>,
+    group: Arc<Cached<SpecKey, Group>>,
     dynamic: bool,
 }
 

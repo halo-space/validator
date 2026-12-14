@@ -55,3 +55,47 @@ fn startup_and_concurrent_data_share_schema_compilation() {
         assert_eq!(v.stats().schema_hits, if pass == "cold" { 7 } else { 15 });
     }
 }
+
+#[test]
+fn concurrent_eviction_preserves_type_checks_and_live_handles() {
+    let v = Validator::from(Config::new().cache(3));
+    let plan = v.compile::<i32>("min=-1").unwrap();
+    let start = Barrier::new(8);
+    thread::scope(|s| {
+        for worker in 0..8 {
+            let (v, plan, start) = (&v, &plan, &start);
+            s.spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap();
+                start.wait();
+                rt.block_on(async {
+                    for i in 0..256 {
+                        let n = (worker + i) % 17;
+                        let rule = format!("eq={n}");
+                        v.value(&n, &rule).await.unwrap();
+                        assert!(v.value(&(n + 1), &rule).await.unwrap_err().is_failed());
+                        assert!(matches!(
+                            v.value(&1u32, "min=-1").await,
+                            Err(Error::InvalidRuleExpression { .. })
+                        ));
+                        plan.check(&0).await.unwrap();
+                    }
+                });
+            });
+        }
+    });
+    let stats = v.stats();
+    assert_eq!(stats.compiled_hits + stats.compiled_misses, 1 + 8 * 256 * 3);
+}
+
+#[tokio::test]
+async fn retained_plan_does_not_resurrect_an_evicted_rule() {
+    let v = Validator::from(Config::new().cache(1));
+    let plan = v.compile::<u32>("min=1").unwrap();
+    v.value(&5u32, "min=1").await.unwrap();
+    v.value(&5u32, "max=8").await.unwrap();
+    v.value(&5u32, "min=1").await.unwrap();
+    assert_eq!((v.stats().compiled_hits, v.stats().compiled_misses), (1, 3));
+    plan.check(&5u32).await.unwrap();
+}

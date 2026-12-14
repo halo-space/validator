@@ -139,3 +139,62 @@ async fn prepare_checks_schema_and_warms_enabled_cache() {
         assert_eq!(v.stats().schema_hits, if capacity == 0 { 0 } else { 2 });
     }
 }
+
+#[tokio::test]
+async fn repeated_aliases_preflight_and_execute_each_custom_occurrence() {
+    let calls = Arc::new(Calls::default());
+    let v = Validator::new()
+        .rule("observed", Observed(calls.clone()))
+        .unwrap()
+        .alias("leaf", "observed,min=2")
+        .unwrap()
+        .alias("pair", "leaf,leaf")
+        .unwrap()
+        .alias("outer", "pair,required")
+        .unwrap();
+    for _ in 0..3 {
+        let errors = v
+            .value(&"", "outer")
+            .await
+            .unwrap_err()
+            .into_fields()
+            .unwrap();
+        assert_eq!(
+            errors
+                .iter()
+                .map(|e| (e.rule(), e.reason()))
+                .collect::<Vec<_>>(),
+            [
+                ("outer", "observed"),
+                ("outer", "min"),
+                ("outer", "observed"),
+                ("outer", "min"),
+                ("outer", "required")
+            ]
+        );
+    }
+    assert_eq!(calls.preflight.load(Relaxed), 6);
+    assert_eq!(calls.checks.load(Relaxed), 6);
+}
+
+#[tokio::test]
+async fn alias_branches_keep_omit_and_alternative_boundaries() {
+    for fast in [false, true] {
+        let v = Validator::from(Config::new().fail_fast(fast))
+            .alias("maybe", "omitempty,min=3")
+            .unwrap()
+            .alias("outer", "maybe,required")
+            .unwrap()
+            .alias("branch", "min=3|eq=ok")
+            .unwrap()
+            .alias("choice", "branch,required")
+            .unwrap();
+        v.value(&"", "outer,required").await.unwrap();
+        v.value(&"", "maybe|required,required").await.unwrap();
+        v.value(&"ok", "choice").await.unwrap();
+        v.value(&"x", "choice|required").await.unwrap();
+        let err = v.value(&"x", "choice").await.unwrap_err();
+        let first = &err.fields().unwrap()[0];
+        assert_eq!((first.rule(), first.reason()), ("choice", "min|eq"));
+    }
+}

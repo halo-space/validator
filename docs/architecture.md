@@ -66,6 +66,18 @@ default; use `--no-default-features` for a smaller build.
 
 A validator binds one schema. A zero capacity disables tree caching. Any positive capacity retains the first successfully compiled tree. Expression, group, spec and regex caches evict the least recently used entry.
 
+Compiled expressions and derive rules each use a fixed table of 128 weak
+references per thread. Hits verify cache identity, the full key and eviction
+state. Capacity zero bypasses lookup and storage. Validators bind rules
+independently.
+
+Readers share one rule and one LRU order. Hits update a sequence number.
+On eviction, the cache refreshes stale heap priorities until it finds the
+oldest entry. Each entry can allocate up to eight reader handles on demand
+to spread reference count updates. Existing `Compiled` handles remain usable
+after eviction. Frequent rule changes add eviction work. For fixed expressions,
+retain the handle from `compile::<T>()`.
+
 Concurrent callers share the first successful schema compilation. The cold
 path releases its lock before awaiting any rule. A failure leaves the tree
 empty so a later request can retry.
@@ -83,6 +95,12 @@ single buffer, which subsequent row validation also uses.
 
 Numeric comparisons cache the parsed bounds by representation and keep
 the original text for error reports. Field namespaces are rendered on demand.
+
+Ordinary aliases expand at compile time and share bound actions. An alias
+inside an alternative still collects failures separately. Groups of built-ins
+whose parameter checks depend only on declared kind and bound arguments
+remember the first successfully checked kind. Other kinds, dynamic values
+and extensions follow their existing preflight paths.
 
 Alias expansion allows 32 levels and 4,096 checks per compiled group.
 Alias references, repeated uses and alternative branches count toward this

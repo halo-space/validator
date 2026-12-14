@@ -187,9 +187,9 @@ impl Default for Config {
 pub struct Validator {
     pub(crate) config: Config,
     schema: Option<Schema>,
-    expression_cache: Cache<String, Arc<Vec<Expr>>>,
-    compiled_cache: Cache<String, Arc<Group>>,
-    spec_cache: Cache<cache::SpecKey, Arc<Group>>,
+    expression_cache: Cache<Arc<str>, Vec<Expr>>,
+    compiled_cache: Cache<Arc<str>, Group>,
+    spec_cache: Cache<cache::SpecKey, Group>,
     schema_cache: OnceLock<Arc<Tree>>,
     schema_gate: std::sync::Mutex<()>,
     metrics: Metrics,

@@ -55,7 +55,7 @@ impl Regex {
                 .map_err(|error| error.to_string());
             self.cache.insert(pattern.to_owned(), compiled)
         });
-        regex.map_err(|reason| invalid(pattern, reason))
+        (**regex).clone().map_err(|reason| invalid(pattern, reason))
     }
 }
 

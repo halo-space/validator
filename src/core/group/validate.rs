@@ -1,7 +1,7 @@
 use crate::core::{Access, Context, Error, Items, Kind, Value};
 use crate::target::FieldTarget;
 
-use super::model::{Check, FieldMeta, Group, Scope, Step, TypeValue};
+use super::model::{Action, Check, FieldMeta, Group, Leaf, Scope, TypeValue};
 
 impl Group {
     pub(crate) fn validate_spec<V, A>(
@@ -105,11 +105,18 @@ impl Group {
         scope: Scope<'_>,
     ) -> Result<(), Error> {
         for step in &self.steps {
-            match step {
-                Step::Check(check) => self.check(target, value, context, check, scope)?,
-                Step::Any { checks, .. } => {
+            match step.action.as_ref() {
+                Action::Single(check) => self.check(target, value, context, check, scope)?,
+                Action::Any { checks, .. } => {
                     for check in checks {
-                        self.check(target, value, context, check, scope)?;
+                        match check {
+                            Check::Direct(leaf) => {
+                                self.check(target, value, context, leaf, scope)?
+                            }
+                            Check::Alias { group, .. } => {
+                                group.params(target, value, context, scope)?
+                            }
+                        }
                     }
                 }
             }
@@ -125,6 +132,14 @@ impl Group {
         scope: Scope<'_>,
     ) -> Result<(), Error> {
         if let Some(kind) = V::declared_kind() {
+            if let Some(prepared) = &self.prepared {
+                if prepared.get() == Some(&kind) {
+                    return Ok(());
+                }
+                self.params(target, &TypeValue { kind }, context, scope)?;
+                let _ = prepared.set(kind);
+                return Ok(());
+            }
             return self.params(target, &TypeValue { kind }, context, scope);
         }
 
@@ -141,17 +156,16 @@ impl Group {
         target: &FieldMeta<'_>,
         value: &V,
         context: &Context<'_>,
-        check: &Check,
+        check: &Leaf,
         scope: Scope<'_>,
     ) -> Result<(), Error> {
         match check {
-            Check::Rule {
+            Leaf::Rule {
                 params, handler, ..
             } => Self::with_field(target, value, context, params, scope, |field| {
                 handler.runner().validate_params(field)
             }),
-            Check::Alias { group, .. } => group.params(target, value, context, scope),
-            Check::OmitEmpty => Ok(()),
+            Leaf::OmitEmpty => Ok(()),
         }
     }
 }

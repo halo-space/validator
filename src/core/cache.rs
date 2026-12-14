@@ -1,176 +1,224 @@
+mod local;
+
+pub(crate) use local::Local;
+use local::Readers;
+
 use std::borrow::Borrow;
-use std::collections::HashMap;
-use std::hash::Hash;
-use std::sync::Mutex;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+use std::hash::{BuildHasher, Hash, RandomState};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+};
+use std::thread::LocalKey;
 
 pub(crate) const CAPACITY: usize = 256;
+const REMOVED: u64 = u64::MAX;
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// A hit and its LRU promotion share one short critical section.
-/// Parsing and compilation always happen outside the lock.
+/// One capacity and one LRU order across all workers. Compiled rules may
+/// reuse a local weak handle. Misses and admission use the shared index.
 #[derive(Debug)]
-pub(crate) struct Cache<K, V>(Mutex<Entries<K, V>>);
-
-impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
-    pub(crate) fn new(capacity: usize) -> Self {
-        Self(Mutex::new(Entries::new(capacity)))
-    }
-
-    pub(crate) fn get<Q>(&self, key: &Q) -> Option<V>
-    where
-        K: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
-    {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(key)
-            .cloned()
-    }
-
-    /// Another thread may have populated this key while the caller was compiling.
-    pub(crate) fn insert(&self, key: K, value: V) -> V {
-        let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = entries.get(&key) {
-            return existing.clone();
-        }
-        entries.insert(key, value.clone());
-        value
-    }
+pub(crate) struct Cache<K, V> {
+    id: u64,
+    capacity: usize,
+    hash: RandomState,
+    clock: Clock,
+    evicting: AtomicBool,
+    multiple: AtomicBool,
+    entries: Mutex<Entries<K, V>>,
 }
+
+// Keep the frequently written counter off the cache line used by lookups.
+#[derive(Debug, Default)]
+#[repr(align(128))]
+struct Clock(AtomicU64);
 
 #[derive(Debug)]
 struct Entries<K, V> {
-    capacity: usize,
-    values: HashMap<K, usize>,
-    entries: Vec<Option<Entry<K, V>>>,
-    free: Vec<usize>,
-    head: Option<usize>,
-    tail: Option<usize>,
+    values: HashMap<K, Readers<K, V>>,
+    queue: BinaryHeap<Pending<K, V>>,
 }
 
 #[derive(Debug)]
 struct Entry<K, V> {
+    owner: u64,
     key: K,
     value: V,
-    previous: Option<usize>,
-    next: Option<usize>,
+    last: AtomicU64,
 }
 
-impl<K, V> Entries<K, V>
-where
-    K: Clone + Eq + Hash,
-{
+/// A reader handle. Eviction invalidates lookup without revoking existing users.
+#[derive(Debug)]
+pub(crate) struct Cached<K, V> {
+    shared: Arc<Entry<K, V>>,
+}
+
+impl<K, V> Cached<K, V> {
+    fn new(owner: u64, key: K, value: V, tick: u64) -> Arc<Self> {
+        Arc::new(Self {
+            shared: Arc::new(Entry {
+                owner,
+                key,
+                value,
+                last: AtomicU64::new(tick),
+            }),
+        })
+    }
+}
+
+#[derive(Debug)]
+struct Pending<K, V> {
+    tick: u64,
+    entry: Arc<Entry<K, V>>,
+}
+
+impl<K, V> PartialEq for Pending<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.tick == other.tick
+    }
+}
+impl<K, V> Eq for Pending<K, V> {}
+impl<K, V> Ord for Pending<K, V> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.tick.cmp(&self.tick)
+    }
+}
+impl<K, V> PartialOrd for Pending<K, V> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<K, V> std::ops::Deref for Cached<K, V> {
+    type Target = V;
+    fn deref(&self) -> &V {
+        &self.shared.value
+    }
+}
+
+impl<K: Clone + Eq + Hash, V> Cache<K, V> {
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
             capacity,
-            values: HashMap::new(),
-            entries: Vec::new(),
-            free: Vec::new(),
-            head: None,
-            tail: None,
+            id: NEXT_ID.fetch_add(1, Relaxed),
+            hash: RandomState::new(),
+            clock: Clock::default(),
+            evicting: AtomicBool::new(false),
+            multiple: AtomicBool::new(false),
+            entries: Mutex::new(Entries {
+                values: HashMap::new(),
+                queue: BinaryHeap::new(),
+            }),
         }
     }
 
-    fn get<Q>(&mut self, key: &Q) -> Option<&V>
+    fn touch(&self, entry: &Cached<K, V>) -> bool {
+        // A single live key is already the most recent entry.
+        if !self.multiple.load(Relaxed) {
+            return entry.shared.last.load(Relaxed) != REMOVED;
+        }
+        let tick = self.clock.0.fetch_add(1, Relaxed);
+        entry.shared.last.fetch_max(tick, Relaxed) != REMOVED
+    }
+
+    pub(crate) fn get_local<Q>(
+        &self,
+        key: &Q,
+        hint: impl Hash,
+        local: &'static LocalKey<Local<K, V>>,
+    ) -> Option<Arc<Cached<K, V>>>
+    where
+        K: Borrow<Q> + 'static,
+        V: 'static,
+        Q: Eq + Hash + ?Sized,
+    {
+        if self.capacity == 0 {
+            return None;
+        }
+        let hash = self.hash.hash_one(hint) | (1 << 63);
+        let (slot, candidate) = local.try_with(|cells| cells.find(hash)).unwrap_or_default();
+        if let Some(entry) = candidate
+            && entry.shared.owner == self.id
+            && entry.shared.key.borrow() == key
+            && !self.evicting.load(Relaxed)
+            && self.touch(&entry)
+        {
+            return Some(entry);
+        }
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = entries.values.get_mut(key)?.acquire();
+        let _ = local.try_with(|cells| cells.remember(slot, hash, entry));
+        self.touch(entry);
+        Some(entry.clone())
+    }
+
+    pub(crate) fn get<Q>(&self, key: &Q) -> Option<Arc<Cached<K, V>>>
     where
         K: Borrow<Q>,
         Q: Eq + Hash + ?Sized,
     {
-        let index = *self.values.get(key)?;
-        self.move_to_tail(index);
-        self.entries[index].as_ref().map(|entry| &entry.value)
-    }
-
-    fn insert(&mut self, key: K, value: V) {
         if self.capacity == 0 {
-            return;
+            return None;
         }
-
-        if self.values.len() == self.capacity {
-            self.remove_head();
-        }
-
-        let index = self.free.pop().unwrap_or_else(|| {
-            self.entries.push(None);
-            self.entries.len() - 1
-        });
-        self.entries[index] = Some(Entry {
-            key: key.clone(),
-            value,
-            previous: self.tail,
-            next: None,
-        });
-        if let Some(tail) = self.tail {
-            self.entries[tail]
-                .as_mut()
-                .expect("cache tail must reference an entry")
-                .next = Some(index);
-        } else {
-            self.head = Some(index);
-        }
-        self.tail = Some(index);
-        self.values.insert(key, index);
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = &entries.values.get(key)?.first;
+        self.touch(entry);
+        Some(entry.clone())
     }
 
-    fn move_to_tail(&mut self, index: usize) {
-        if self.tail == Some(index) {
-            return;
+    pub(crate) fn insert(&self, key: K, value: V) -> Arc<Cached<K, V>> {
+        if self.capacity == 0 {
+            return Cached::new(self.id, key, value, REMOVED);
         }
-
-        let (previous, next) = {
-            let entry = self.entries[index]
-                .as_ref()
-                .expect("cache index must reference an entry");
-            (entry.previous, entry.next)
-        };
-        if let Some(previous) = previous {
-            self.entries[previous]
-                .as_mut()
-                .expect("cache previous index must reference an entry")
-                .next = next;
-        } else {
-            self.head = next;
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(readers) = entries.values.get(&key) {
+            let entry = &readers.first;
+            self.touch(entry);
+            return entry.clone();
         }
-        if let Some(next) = next {
-            self.entries[next]
-                .as_mut()
-                .expect("cache next index must reference an entry")
-                .previous = previous;
+        if entries.values.len() == self.capacity {
+            // Route new local readers through the mutex until the head is stable.
+            self.evicting.store(true, Relaxed);
+            entries.evict();
+            self.evicting.store(false, Relaxed);
         }
-
-        let tail = self.tail;
-        let entry = self.entries[index]
-            .as_mut()
-            .expect("cache index must reference an entry");
-        entry.previous = tail;
-        entry.next = None;
-        if let Some(tail) = tail {
-            self.entries[tail]
-                .as_mut()
-                .expect("cache tail must reference an entry")
-                .next = Some(index);
+        if entries.values.len() == 1 {
+            self.multiple.store(true, Relaxed);
         }
-        self.tail = Some(index);
+        let tick = self.clock.0.fetch_add(1, Relaxed);
+        let entry = Cached::new(self.id, key.clone(), value, tick);
+        entries.values.insert(key, Readers::new(entry.clone()));
+        entries.queue.push(Pending {
+            tick,
+            entry: entry.shared.clone(),
+        });
+        entry
     }
+}
 
-    fn remove_head(&mut self) {
-        let Some(index) = self.head else {
-            return;
-        };
-        let entry = self.entries[index]
-            .take()
-            .expect("cache head must reference an entry");
-        self.head = entry.next;
-        if let Some(next) = entry.next {
-            self.entries[next]
-                .as_mut()
-                .expect("cache next index must reference an entry")
-                .previous = None;
-        } else {
-            self.tail = None;
+impl<K: Eq + Hash, V> Entries<K, V> {
+    // There is one heap node per live entry. Its timestamp is a lower
+    // bound until it reaches the head. Refresh stale heads lazily.
+    fn evict(&mut self) {
+        loop {
+            let mut oldest = self.queue.peek_mut().expect("full cache has an LRU head");
+            // The tombstone prevents a retained Compiled or a racing reader
+            // from promoting an evicted entry through a stale local hint.
+            match oldest
+                .entry
+                .last
+                .compare_exchange(oldest.tick, REMOVED, Relaxed, Relaxed)
+            {
+                Ok(_) => {
+                    self.values.remove(&oldest.entry.key);
+                    std::collections::binary_heap::PeekMut::pop(oldest);
+                    return;
+                }
+                Err(latest) => oldest.tick = latest,
+            }
         }
-        self.values.remove(&entry.key);
-        self.free.push(index);
     }
 }
 
@@ -183,13 +231,13 @@ mod tests {
         let cache = Cache::new(2);
         cache.insert("first", 1);
         cache.insert("second", 2);
-        assert_eq!(cache.get(&"first"), Some(1));
+        assert_eq!(cache.get(&"first").map(|v| **v), Some(1));
         cache.insert("third", 3);
 
-        assert_eq!(cache.0.lock().unwrap().values.len(), 2);
-        assert_eq!(cache.get(&"first"), Some(1));
-        assert_eq!(cache.get(&"second"), None);
-        assert_eq!(cache.get(&"third"), Some(3));
+        assert_eq!(cache.entries.lock().unwrap().values.len(), 2);
+        assert_eq!(cache.get(&"first").map(|v| **v), Some(1));
+        assert_eq!(cache.get(&"second").map(|v| **v), None);
+        assert_eq!(cache.get(&"third").map(|v| **v), Some(3));
     }
 
     #[test]
@@ -197,11 +245,11 @@ mod tests {
         let cache = Cache::new(2);
         cache.insert("first", 1);
         cache.insert("second", 2);
-        assert_eq!(cache.insert("first", 3), 1);
+        assert_eq!(**cache.insert("first", 3), 1);
         cache.insert("third", 4);
 
-        assert_eq!(cache.get(&"first"), Some(1));
-        assert_eq!(cache.get(&"second"), None);
+        assert_eq!(cache.get(&"first").map(|v| **v), Some(1));
+        assert_eq!(cache.get(&"second").map(|v| **v), None);
     }
 
     #[test]
@@ -209,7 +257,63 @@ mod tests {
         let cache = Cache::new(0);
         cache.insert("first", 1);
 
-        assert_eq!(cache.0.lock().unwrap().values.len(), 0);
-        assert_eq!(cache.get(&"first"), None);
+        assert_eq!(cache.entries.lock().unwrap().values.len(), 0);
+        assert_eq!(cache.get(&"first").map(|v| **v), None);
+    }
+
+    thread_local! {
+        static LOCAL: Local<usize, usize> = const { Local::new() };
+    }
+
+    #[test]
+    fn local_hits_preserve_exact_lru_even_when_all_hints_collide() {
+        let cache = Cache::new(4);
+        let mut expected = Vec::new();
+        let mut held = Vec::new();
+        for i in 0..800 {
+            let key = (i * 7 + i / 4) % 9;
+            let result = cache.get_local(&key, 0, &LOCAL);
+            let previous = expected
+                .iter()
+                .position(|&(k, _)| k == key)
+                .map(|n| expected.remove(n));
+            assert_eq!(result.map(|item| **item), previous.map(|(_, v)| v));
+            let entry = cache.insert(key, i);
+            assert_eq!(**entry, previous.map_or(i, |(_, v)| v));
+            expected.push((key, **entry));
+            if expected.len() > 4 {
+                expected.remove(0);
+            }
+            held.push(entry);
+            let state = cache.entries.lock().unwrap();
+            assert_eq!(state.values.len(), expected.len());
+            assert_eq!(state.queue.len(), expected.len());
+            assert!(expected.iter().all(|(k, _)| state.values.contains_key(k)));
+        }
+    }
+
+    #[test]
+    fn worker_hints_do_not_retain_dropped_values() {
+        let cache = Cache::new(1);
+        cache.insert(7, 11);
+        let entry = cache.get_local(&7, 7, &LOCAL).unwrap();
+        let weak = Arc::downgrade(&entry.shared);
+        drop(entry);
+        drop(cache);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn worker_hit_promotes_its_entry_before_eviction() {
+        let cache = Cache::new(2);
+        cache.insert(1, 10);
+        let retained = cache.get_local(&1, 1, &LOCAL).unwrap();
+        cache.insert(2, 20);
+        assert_eq!(**cache.get_local(&1, 1, &LOCAL).unwrap(), 10);
+        cache.insert(3, 30);
+        assert!(cache.get(&2).is_none());
+        cache.insert(4, 40);
+        assert!(cache.get_local(&1, 1, &LOCAL).is_none());
+        assert_eq!(**retained, 10);
     }
 }

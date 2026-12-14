@@ -113,4 +113,21 @@ fields:
     bound.check_map(&data).await.unwrap();
     let projected = ALLOC.load(Relaxed);
     assert!(projected < 64, "schema unique allocated {projected} times");
+
+    // 1,024 successful leaf checks must not allocate a future per alias.
+    let mut validator = Validator::new();
+    let mut previous = "required".to_string();
+    for i in 0..10 {
+        let name = format!("layer{i}");
+        validator = validator
+            .alias(&name, format!("{previous},{previous}"))
+            .unwrap();
+        previous = name;
+    }
+    validator.value(&1u32, &previous).await.unwrap();
+    validator.value(&1u32, &previous).await.unwrap();
+    ALLOC.store(0, Relaxed);
+    validator.value(&1u32, &previous).await.unwrap();
+    let alias = ALLOC.load(Relaxed);
+    assert!(alias < 8, "alias allocated {alias} times");
 }
