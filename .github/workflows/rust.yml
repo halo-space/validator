@@ -32,6 +32,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # trybuild builds an offline consumer that can resolve default features
+      # even when the outer test command selects only a subset.
+      - run: cargo fetch --locked
       - run: cargo clippy --locked --workspace --all-targets ${{ matrix.flags }} -- -D warnings
       - run: cargo test --locked --workspace --all-targets ${{ matrix.flags }}
 

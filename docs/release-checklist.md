@@ -24,6 +24,7 @@ tokio = { version = "1", features = ["macros", "rt"] }
 在仓库根目录使用稳定版 Rust 和 Python 3.11 或以上版本执行以下命令。
 
 ```sh
+cargo fetch --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
 cargo test --workspace --locked --all-targets

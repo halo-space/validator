@@ -5,6 +5,7 @@
 ## Development
 
 ```sh
+cargo fetch --locked
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
