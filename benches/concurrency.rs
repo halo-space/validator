@@ -84,6 +84,38 @@ fn measure(case: Case, workers: usize, calls: usize) {
     );
 }
 
+// Rotate more rules than the default cache holds, then repeat with room
+// for every rule. Time whole batches to keep the timer off the hit path.
+fn rotation(capacity: usize) {
+    const CALLS: usize = 8192;
+    let rules: Vec<_> = (1..=512).map(|i| format!("min={i}")).collect();
+    let validator = Validator::from(Config::new().cache(capacity));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        for rule in &rules {
+            validator.value(&1024u32, rule).await.unwrap();
+        }
+        let mut samples = [0; 5];
+        for sample in &mut samples {
+            let start = Instant::now();
+            for rule in rules.iter().cycle().take(CALLS) {
+                validator.value(black_box(&1024u32), rule).await.unwrap();
+            }
+            *sample = start.elapsed().as_nanos() / CALLS as u128;
+        }
+        samples.sort_unstable();
+        let expected = if capacity < rules.len() {
+            0
+        } else {
+            CALLS * samples.as_slice().len()
+        };
+        assert_eq!(validator.stats().compiled_hits, expected as u64);
+        println!("Rotation {capacity} {}", samples[2]);
+    });
+}
+
 fn main() {
     println!("case workers calls/s p50_ns p99_ns");
     for case in [Case::Hot, Case::Mixed, Case::Struct, Case::Alias] {
@@ -97,5 +129,9 @@ fn main() {
             };
             measure(case, workers, total / workers);
         }
+    }
+    println!("Rotation capacity ns/call");
+    for capacity in [256, 512] {
+        rotation(capacity);
     }
 }

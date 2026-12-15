@@ -113,3 +113,22 @@ fn quoted_delimiters_remain_parameter_values() {
         assert_eq!(values, [expected], "{expression}");
     }
 }
+
+#[test]
+fn preserves_single_and_trailing_parameters_around_alternatives() {
+    let exprs = parse_expression(r#"min=2,oneof=one "two words" three,eq="a|b"|required"#).unwrap();
+    assert_eq!(
+        exprs[0].single().unwrap().params().positional_values(),
+        ["2"]
+    );
+    assert_eq!(
+        exprs[1].single().unwrap().params().positional_values(),
+        ["one", "two words", "three"]
+    );
+    let alternatives = exprs[2].alternatives().unwrap();
+    assert_eq!(alternatives[0].params().positional_values(), ["a|b"]);
+    assert_eq!(alternatives[1].name(), "required");
+    for invalid in ["min=", "min=   ", "min=2,", "oneof=ok |"] {
+        assert!(parse_expression(invalid).is_err(), "{invalid}");
+    }
+}

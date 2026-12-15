@@ -66,17 +66,24 @@ default; use `--no-default-features` for a smaller build.
 
 A validator binds one schema. A zero capacity disables tree caching. Any positive capacity retains the first successfully compiled tree. Expression, group, spec and regex caches evict the least recently used entry.
 
-Compiled expressions and derive rules each use a fixed table of 128 weak
-references per thread. Hits verify cache identity, the full key and eviction
-state. Capacity zero bypasses lookup and storage. Validators bind rules
-independently.
+Compiled expressions and derive rules each have a per-thread table of weak
+references. The first shared hit allocates 128 slots. If all eight probes
+are occupied by live handles, the table doubles up to 1,024 slots. Growth
+clears only local hints, which subsequent hits repopulate. Hits verify cache
+identity, the full key and eviction state. Capacity zero bypasses lookup and
+storage. Validators bind rules independently.
 
-Readers share one rule and one LRU order. Hits update a sequence number.
-On eviction, the cache refreshes stale heap priorities until it finds the
-oldest entry. Each entry can allocate up to eight reader handles on demand
-to spread reference count updates. Existing `Compiled` handles remain usable
-after eviction. Frequent rule changes add eviction work. For fixed expressions,
-retain the handle from `compile::<T>()`.
+All readers share one rule and one LRU order. New entries join a FIFO queue
+in timestamp order. Eviction compares the queue head with the minimum heap
+timestamp. An untouched oldest entry can be removed directly. A stale
+candidate moves to the heap with its latest timestamp before the next
+comparison. Each live entry has one ordering record. Retained `Compiled`
+handles remain usable after eviction.
+
+Each entry can allocate up to 32 reader handles on demand to spread reference
+count updates. Each validator allocates up to 16 groups of counters on demand.
+Workers update one group per thread. The `stats()` snapshot sums all initialized
+groups, including counts from workers that have exited.
 
 Concurrent callers share the first successful schema compilation. The cold
 path releases its lock before awaiting any rule. A failure leaves the tree

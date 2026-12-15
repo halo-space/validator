@@ -1,4 +1,3 @@
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::core::{CAPACITY, Cache, Context, Expr, Fields, Group, Registry};
@@ -8,6 +7,9 @@ use crate::traits::Selective;
 mod cache;
 mod compiled;
 mod derive;
+mod metrics;
+
+use metrics::Metrics;
 
 /// Common types and traits for `use halo::validator::prelude::*;`.
 pub mod prelude {
@@ -214,66 +216,6 @@ pub struct Stats {
     pub schema_hits: u64,
     /// Schema tree cache misses.
     pub schema_misses: u64,
-}
-
-#[derive(Default)]
-pub(crate) struct Metrics {
-    expression_hits: AtomicU64,
-    expression_misses: AtomicU64,
-    compiled_hits: AtomicU64,
-    compiled_misses: AtomicU64,
-    spec_hits: AtomicU64,
-    spec_misses: AtomicU64,
-    schema_hits: AtomicU64,
-    schema_misses: AtomicU64,
-}
-
-impl Metrics {
-    pub(crate) fn hit_expression(&self) {
-        self.expression_hits.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(crate) fn miss_expression(&self) {
-        self.expression_misses.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(crate) fn hit_compiled(&self) {
-        self.compiled_hits.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(crate) fn miss_compiled(&self) {
-        self.compiled_misses.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(crate) fn hit_spec(&self) {
-        self.spec_hits.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(crate) fn miss_spec(&self) {
-        self.spec_misses.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(crate) fn hit_schema(&self) {
-        self.schema_hits.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(crate) fn miss_schema(&self) {
-        self.schema_misses.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(crate) fn snapshot(&self) -> Stats {
-        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        Stats {
-            expression_hits: load(&self.expression_hits),
-            expression_misses: load(&self.expression_misses),
-            compiled_hits: load(&self.compiled_hits),
-            compiled_misses: load(&self.compiled_misses),
-            spec_hits: load(&self.spec_hits),
-            spec_misses: load(&self.spec_misses),
-            schema_hits: load(&self.schema_hits),
-            schema_misses: load(&self.schema_misses),
-        }
-    }
 }
 
 impl Validator {

@@ -99,3 +99,43 @@ async fn retained_plan_does_not_resurrect_an_evicted_rule() {
     assert_eq!((v.stats().compiled_hits, v.stats().compiled_misses), (1, 3));
     plan.check(&5u32).await.unwrap();
 }
+
+#[test]
+fn warmed_hit_counts_survive_worker_exit_and_sharing() {
+    #[derive(Validate)]
+    struct Row {
+        #[validate(required)]
+        enabled: bool,
+    }
+
+    const WORKERS: usize = 40;
+    const CALLS: usize = 64;
+    let v = Validator::new();
+    let row = Row { enabled: false };
+    let run = || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            for _ in 0..CALLS {
+                v.value(&5u32, "min=1").await.unwrap();
+                v.validate(&row).await.unwrap();
+            }
+        });
+    };
+    run();
+    let start = Barrier::new(WORKERS);
+    thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| {
+                start.wait();
+                run();
+            });
+        }
+    });
+    let stats = v.stats();
+    let hits = ((WORKERS + 1) * CALLS - 1) as u64;
+    assert_eq!((stats.compiled_hits, stats.compiled_misses), (hits, 1));
+    assert_eq!((stats.spec_hits, stats.spec_misses), (hits, 1));
+    assert_eq!((stats.expression_hits, stats.expression_misses), (0, 1));
+}

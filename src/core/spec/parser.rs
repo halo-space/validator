@@ -12,9 +12,15 @@ pub(crate) fn parse_expression(expr: &str) -> Result<Vec<Expr>, Error> {
             return Err(invalid_rule_expression(expr, "rule cannot be empty"));
         }
 
+        // The outer split already checked quotes and nesting. Avoid
+        // building an alternatives vector for the common single rule.
+        if !item.contains('|') {
+            exprs.push(Expr::Single(parse_rule(item)?));
+            continue;
+        }
+
         let alternatives = split_top_level(item, '|')
             .map_err(|reason| invalid_rule_expression(item, reason))?
-            .into_iter()
             .map(str::trim)
             .map(|alternative| {
                 if alternative.is_empty() {
@@ -84,16 +90,15 @@ fn parse_rule(item: &str) -> Result<Spec, Error> {
         if name.is_empty() {
             return Err(invalid_rule_expression(item, "rule name cannot be empty"));
         }
-        let values = split_params(value).map_err(|reason| invalid_rule_expression(item, reason))?;
-        if values.is_empty() {
+        let mut spec = Spec::new(name);
+        for part in split_params(value).map_err(|reason| invalid_rule_expression(item, reason))? {
+            spec = spec.positional(decode_param(part, item)?);
+        }
+        if spec.params().is_empty() {
             return Err(invalid_rule_expression(
                 item,
                 "parameter value cannot be empty",
             ));
-        }
-        let mut spec = Spec::new(name);
-        for value in values {
-            spec = spec.positional(decode_param(value, item)?);
         }
         return Ok(spec);
     }
@@ -105,7 +110,7 @@ fn parse_rule(item: &str) -> Result<Spec, Error> {
     Ok(Spec::new(name))
 }
 
-fn split_params(input: &str) -> Result<Vec<&str>, &'static str> {
+fn split_params(input: &str) -> Result<impl Iterator<Item = &str>, &'static str> {
     let mut parts = Vec::new();
     let mut start = None;
     let mut quote = None;
@@ -145,14 +150,13 @@ fn split_params(input: &str) -> Result<Vec<&str>, &'static str> {
     if quote.is_some() {
         return Err("quoted value is not closed");
     }
-    if let Some(start) = start {
-        parts.push(&input[start..]);
-    }
-
-    Ok(parts)
+    Ok(parts.into_iter().chain(start.map(|i| &input[i..])))
 }
 
-fn split_top_level(input: &str, separator: char) -> Result<Vec<&str>, &'static str> {
+fn split_top_level(
+    input: &str,
+    separator: char,
+) -> Result<impl Iterator<Item = &str>, &'static str> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut depth = 0;
@@ -194,8 +198,8 @@ fn split_top_level(input: &str, separator: char) -> Result<Vec<&str>, &'static s
         return Err("missing closing ')'");
     }
 
-    parts.push(&input[start..]);
-    Ok(parts)
+    // Keep the final part out of the buffer so a single part needs no allocation.
+    Ok(parts.into_iter().chain(std::iter::once(&input[start..])))
 }
 
 fn split_top_level_once(input: &str, separator: char) -> Option<(&str, &str)> {

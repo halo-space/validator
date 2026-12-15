@@ -5,7 +5,7 @@ use local::Readers;
 
 use std::borrow::Borrow;
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::sync::{
     Arc, Mutex,
@@ -38,7 +38,8 @@ struct Clock(AtomicU64);
 #[derive(Debug)]
 struct Entries<K, V> {
     values: HashMap<K, Readers<K, V>>,
-    queue: BinaryHeap<Pending<K, V>>,
+    queue: VecDeque<Pending<K, V>>,
+    promoted: BinaryHeap<Pending<K, V>>,
 }
 
 #[derive(Debug)]
@@ -109,7 +110,8 @@ impl<K: Clone + Eq + Hash, V> Cache<K, V> {
             multiple: AtomicBool::new(false),
             entries: Mutex::new(Entries {
                 values: HashMap::new(),
-                queue: BinaryHeap::new(),
+                queue: VecDeque::new(),
+                promoted: BinaryHeap::new(),
             }),
         }
     }
@@ -123,6 +125,7 @@ impl<K: Clone + Eq + Hash, V> Cache<K, V> {
         entry.shared.last.fetch_max(tick, Relaxed) != REMOVED
     }
 
+    #[inline]
     pub(crate) fn get_local<Q>(
         &self,
         key: &Q,
@@ -148,10 +151,11 @@ impl<K: Clone + Eq + Hash, V> Cache<K, V> {
             return Some(entry);
         }
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = entries.values.get_mut(key)?.acquire();
-        let _ = local.try_with(|cells| cells.remember(slot, hash, entry));
-        self.touch(entry);
-        Some(entry.clone())
+        let entry = entries.values.get_mut(key)?.acquire().clone();
+        self.touch(&entry);
+        drop(entries);
+        let _ = local.try_with(|cells| cells.remember(slot, hash, &entry));
+        Some(entry)
     }
 
     pub(crate) fn get<Q>(&self, key: &Q) -> Option<Arc<Cached<K, V>>>
@@ -190,7 +194,7 @@ impl<K: Clone + Eq + Hash, V> Cache<K, V> {
         let tick = self.clock.0.fetch_add(1, Relaxed);
         let entry = Cached::new(self.id, key.clone(), value, tick);
         entries.values.insert(key, Readers::new(entry.clone()));
-        entries.queue.push(Pending {
+        entries.queue.push_back(Pending {
             tick,
             entry: entry.shared.clone(),
         });
@@ -199,13 +203,17 @@ impl<K: Clone + Eq + Hash, V> Cache<K, V> {
 }
 
 impl<K: Eq + Hash, V> Entries<K, V> {
-    // There is one heap node per live entry. Its timestamp is a lower
-    // bound until it reaches the head. Refresh stale heads lazily.
+    // Admissions arrive in timestamp order. Untouched entries can be
+    // evicted in O(1). Only entries promoted by hits need heap ordering.
+    // Each entry has one lower bound in exactly one of the two queues.
     fn evict(&mut self) {
         loop {
-            let mut oldest = self.queue.peek_mut().expect("full cache has an LRU head");
-            // The tombstone prevents a retained Compiled or a racing reader
-            // from promoting an evicted entry through a stale local hint.
+            let mut oldest = match (self.queue.front(), self.promoted.peek()) {
+                (Some(a), Some(b)) if b.tick < a.tick => self.promoted.pop().unwrap(),
+                (Some(_), _) => self.queue.pop_front().unwrap(),
+                (None, _) => self.promoted.pop().expect("full cache has an LRU head"),
+            };
+            // Invalidate retained handles for lookup, not for execution.
             match oldest
                 .entry
                 .last
@@ -213,10 +221,12 @@ impl<K: Eq + Hash, V> Entries<K, V> {
             {
                 Ok(_) => {
                     self.values.remove(&oldest.entry.key);
-                    std::collections::binary_heap::PeekMut::pop(oldest);
                     return;
                 }
-                Err(latest) => oldest.tick = latest,
+                Err(latest) => {
+                    oldest.tick = latest;
+                    self.promoted.push(oldest);
+                }
             }
         }
     }
@@ -238,6 +248,32 @@ mod tests {
         assert_eq!(cache.get(&"first").map(|v| **v), Some(1));
         assert_eq!(cache.get(&"second").map(|v| **v), None);
         assert_eq!(cache.get(&"third").map(|v| **v), Some(3));
+    }
+
+    #[test]
+    fn cold_rotation_needs_no_heap_and_promotions_keep_lru_order() {
+        let cache = Cache::new(3);
+        for key in 0..512 {
+            cache.insert(key, key);
+        }
+        {
+            let state = cache.entries.lock().unwrap();
+            assert_eq!(state.queue.len(), 3);
+            assert_eq!(state.promoted.capacity(), 0);
+        }
+        // All queue heads are stale. Their access order is 511, 509, 510.
+        for key in [511, 509, 510] {
+            cache.get(&key).unwrap();
+        }
+        cache.insert(512, 512);
+        assert!(cache.get(&511).is_none());
+        // Re-promote the heap head past the next admission.
+        cache.get(&509).unwrap();
+        cache.insert(513, 513);
+        assert!(cache.get(&510).is_none());
+        cache.insert(514, 514);
+        assert!(cache.get(&512).is_none());
+        assert!(cache.get(&509).is_some());
     }
 
     #[test]
@@ -287,7 +323,7 @@ mod tests {
             held.push(entry);
             let state = cache.entries.lock().unwrap();
             assert_eq!(state.values.len(), expected.len());
-            assert_eq!(state.queue.len(), expected.len());
+            assert_eq!(state.queue.len() + state.promoted.len(), expected.len());
             assert!(expected.iter().all(|(k, _)| state.values.contains_key(k)));
         }
     }

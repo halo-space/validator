@@ -23,6 +23,9 @@ threads. Each thread runs a current-thread Tokio runtime. It reports calls
 per second and individual p50 and p99 latency in nanoseconds after warmup.
 Cases cover one hot key, 64 rotating keys, two derive rules, and six alias
 levels expanding to 64 checks. Thread startup and warmup are excluded.
+The single-thread rotation case cycles through 512 rules with cache capacities
+of 256 and 512. It reports the median of five batch means in nanoseconds per
+call and verifies the expected hit count.
 Compare medians from alternating runs on the same host with identical
 dependencies and benchmark code.
 
