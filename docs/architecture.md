@@ -62,7 +62,7 @@ The first successful initialization publishes the complete built-in table.
 Later constructors skip registration of shared rules.
 
 Use `Config::cache(capacity)` to configure the shared capacity for expression,
-group, spec, and Schema caches without exposing internal cache types.
+group, spec, Schema and regex caches without exposing internal cache types.
 
 `expression_cache(...)`, `compiled_cache(...)`, `spec_cache(...)`, and
 `schema_cache(...)` configure capacities independently. `Validator::stats()`
@@ -71,6 +71,19 @@ controlled by the `format` and `network` features, which are enabled by
 default; use `--no-default-features` for a smaller build.
 
 A validator binds one schema. A zero capacity disables tree caching. Any positive capacity retains the first successfully compiled tree. Expression, group, spec and regex caches evict the least recently used entry.
+
+A regex binding keeps one shared slot for its pattern. Preflight compiles
+the pattern once outside the cache lock. A hot check reads that slot directly.
+Eviction affects subsequent bindings. An existing plan keeps its own slot
+alive, even after the validator is dropped. With `cache(0)`, each binding
+receives a private slot. Retained plans can therefore hold more patterns
+than the configured cache capacity.
+
+The two bounds of a single `length` or `range` rule share one length read.
+Text lengths count Unicode scalar values. `containsany` and `excludesall`
+use direct search for one candidate or two short strings. Larger inputs
+can reuse an ASCII bitset and a set of non-ASCII scalar values. Each index
+belongs to the bound parameters. Neither optimization retains input text.
 
 Compiled expressions and derive rules each have a per-thread table of weak
 references. The first shared hit allocates 128 slots. If all eight probes

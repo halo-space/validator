@@ -369,6 +369,10 @@ async fn main() -> Result<(), Error> {
 
 先完成 Provider、规则和别名注册。启动时调用 `compile::<T>()` 检查单值表达式，保留返回值供请求复用。调用 `prepare()` 可以提前发现已绑定 Schema 的错误并预热缓存。两者都不会执行实际校验。
 
+从 `0.5.20` 起，`Config::cache(capacity)` 也设置正则缓存容量。频繁使用同一条正则时可保留 `compile::<String>()` 返回的计划。即使该模式已被缓存淘汰，执行已有计划也无需重新编译。`cache(0)` 关闭跨绑定复用，反复调用 `value` 会重新编译正则。大量动态模式应限制长期持有的计划数量。
+
+`length(min=2,max=20)` 和 `range(min=2,max=20)` 在检查字符串时只统计一次 Unicode 标量值。单独写成 `min=2,max=20` 仍会执行两条独立规则。`containsany` 和 `excludesall` 按单个 Unicode 标量值精确匹配，保留大小写和组合字符的区别。
+
 ```rust
 use halo::validator::prelude::*;
 

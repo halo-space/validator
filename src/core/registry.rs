@@ -42,6 +42,13 @@ impl Registry {
         Ok(registry)
     }
 
+    #[cfg(feature = "format")]
+    pub(crate) fn cache(&mut self, capacity: usize) {
+        if let Some(Entry::Rule { handler, .. }) = self.values.get_mut("regex") {
+            *handler = Handler::regex(capacity);
+        }
+    }
+
     pub(crate) fn rule<R>(&mut self, name: impl Into<String>, rule: R) -> Result<(), Error>
     where
         R: Runner + 'static,

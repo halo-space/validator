@@ -211,8 +211,8 @@ impl Group {
                 }
                 Ok(Check::Direct(Leaf::Rule {
                     name: name.to_owned(),
+                    handler: handler.bind(&params),
                     params,
-                    handler: handler.clone(),
                 }))
             }
             Some(Entry::Alias(exprs)) => {

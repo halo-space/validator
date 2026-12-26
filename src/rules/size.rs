@@ -3,7 +3,7 @@ mod max;
 mod min;
 mod range;
 
-use super::compare::{Relation, satisfies};
+use super::compare::{Relation, satisfies, within};
 pub(super) use length::Length;
 pub(super) use max::Max;
 pub(super) use min::Min;

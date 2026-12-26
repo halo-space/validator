@@ -140,8 +140,10 @@ impl Config {
         self
     }
 
-    /// Sets the capacity shared by expression, group, spec, and schema caches.
+    /// Sets the capacity shared by expression, group, spec, schema and regex caches.
     pub fn cache(mut self, capacity: usize) -> Self {
+        #[cfg(feature = "format")]
+        self.registry.cache(capacity);
         self.cache = Limits {
             expression: capacity,
             compiled: capacity,

@@ -47,6 +47,22 @@ pub(super) fn satisfies(
     value_satisfies(field, limit_name, relation)
 }
 
+// Count Unicode scalars once for both bounds. Never retain an input's
+// length on the compiled plan, which can be shared across concurrent calls.
+pub(super) fn within(field: &Field<'_>) -> Result<bool, Error> {
+    match field.value().kind() {
+        Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
+            let min = signed_limit(field, "min")?;
+            let max = signed_limit(field, "max")?;
+            Ok(field
+                .value()
+                .len()
+                .is_some_and(|n| (min..=max).contains(&(n as i128))))
+        }
+        _ => Ok(satisfies(field, "min", Relation::Gte)? && satisfies(field, "max", Relation::Lte)?),
+    }
+}
+
 pub(super) fn equals(field: &Field<'_>) -> Result<bool, Error> {
     equality(field, "eq")
 }
@@ -263,14 +279,7 @@ fn value_equals(field: &Field<'_>, limit: &str) -> Result<bool, Error> {
 
 fn value_satisfies(field: &Field<'_>, name: &str, relation: Relation) -> Result<bool, Error> {
     match field.value().kind() {
-        Kind::String => {
-            let limit = signed_limit(field, name)?;
-            Ok(field
-                .value()
-                .len()
-                .is_some_and(|length| signed_satisfies(length as i128, limit, relation)))
-        }
-        Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
+        Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
             let limit = signed_limit(field, name)?;
             Ok(field
                 .value()

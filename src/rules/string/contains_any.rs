@@ -9,7 +9,10 @@ impl Rule for ContainsAny {
     }
 
     async fn check(&self, field: &Field<'_>) -> Result<bool, crate::Error> {
-        Ok(super::value_and_expected(field, "value")
-            .is_some_and(|(value, expected)| value.chars().any(|ch| expected.contains(ch))))
+        Ok(field
+            .value()
+            .string()
+            .and_then(|text| field.params().contains_any("value", &text))
+            .unwrap_or(false))
     }
 }

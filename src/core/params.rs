@@ -1,3 +1,4 @@
+mod characters;
 mod lowercase;
 
 use lowercase::Lowercase;
@@ -19,6 +20,7 @@ pub(crate) struct Limits {
 // case and share parsed data across cloned error parameters.
 enum Parsed {
     Limits(Limits),
+    Characters(OnceLock<characters::Set>),
     List(List),
 }
 

@@ -52,6 +52,7 @@ struct Labels {
 #[tokio::test(flavor = "current_thread")]
 async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     check_lookup_budgets().await;
+    text_budgets().await;
     branch_budgets().await;
     serde_budgets().await;
     parameter_budgets().await;
@@ -458,5 +459,45 @@ async fn branch_budgets() {
         let counts = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
         eprintln!("{expr} calls/bytes: {counts:?}");
         assert_eq!(counts, (0, 0));
+    }
+}
+
+async fn text_budgets() {
+    let v = Validator::from(Config::new().cache(1));
+    let chars: String = (0..4096)
+        .map(|i| char::from_u32(0x4e00 + i).unwrap())
+        .collect();
+    let contains = v.compile::<String>(format!("containsany={chars}")).unwrap();
+    let excludes = v.compile::<String>(format!("excludesall={chars}")).unwrap();
+    let absent = "z".repeat(1024);
+    let last = format!("{absent}{}", chars.chars().last().unwrap());
+    #[cfg(feature = "format")]
+    let patterns = (0..257)
+        .map(|i| {
+            v.compile::<String>(format!(r#"regex(pattern="^(z+|item{i})$")"#))
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    drop(v);
+    for round in 0..3 {
+        ALLOC.store(0, Relaxed);
+        contains.check(&last).await.unwrap();
+        excludes.check(&absent).await.unwrap();
+        let characters = ALLOC.load(Relaxed);
+        #[cfg(feature = "format")]
+        {
+            ALLOC.store(0, Relaxed);
+            for p in &patterns {
+                p.check(&absent).await.unwrap();
+            }
+            let regex = ALLOC.load(Relaxed);
+            if round == 2 {
+                eprintln!("warm regex rotation allocated {regex} times");
+                assert!(regex < 8, "warm regex rotation allocated {regex} times");
+            }
+        }
+        if round == 2 {
+            assert_eq!(characters, 0, "warm character sets");
+        }
     }
 }

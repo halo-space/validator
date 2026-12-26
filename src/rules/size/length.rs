@@ -42,18 +42,11 @@ impl Rule for Length {
             return super::satisfies(field, "exact", super::Relation::Eq);
         }
 
-        if field.params().text("min").is_some()
-            && !super::satisfies(field, "min", super::Relation::Gte)?
-        {
-            return Ok(false);
+        match (field.params().text("min"), field.params().text("max")) {
+            (Some(_), Some(_)) => super::within(field),
+            (Some(_), None) => super::satisfies(field, "min", super::Relation::Gte),
+            (None, Some(_)) => super::satisfies(field, "max", super::Relation::Lte),
+            (None, None) => Ok(false),
         }
-
-        if field.params().text("max").is_some()
-            && !super::satisfies(field, "max", super::Relation::Lte)?
-        {
-            return Ok(false);
-        }
-
-        Ok(true)
     }
 }

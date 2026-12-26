@@ -422,3 +422,138 @@ async fn exact_choices_preserve_spelling_order_and_shared_dynamic_kinds() {
         task.await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn bounded_text_counts_unicode_scalars_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    struct Text(&'static str, AtomicUsize);
+    impl Value for Text {
+        fn kind(&self) -> Kind {
+            Kind::String
+        }
+        fn required(&self) -> bool {
+            true
+        }
+        fn len(&self) -> Option<usize> {
+            self.1.fetch_add(1, Relaxed);
+            Some(self.0.chars().count())
+        }
+    }
+    let v = Validator::new();
+    for rule in ["length(min=2,max=3)", "range(min=2,max=3)"] {
+        for s in ["", "字", "字😀", "e\u{301}😀", "abcd"] {
+            let input = Text(s, AtomicUsize::new(0));
+            let expected = (2..=3).contains(&s.chars().count());
+            assert_eq!(v.value(&input, rule).await.is_ok(), expected);
+            assert_eq!(input.1.load(Relaxed), 1, "{rule} for {s:?}");
+            assert_eq!(v.value(&s, rule).await.is_ok(), expected);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn character_sets_match_scalar_scans_across_reuse_and_threads() {
+    let v = Validator::from(Config::new().cache(1));
+    let long: String = (0..4096)
+        .map(|i| char::from_u32(0x4e00 + i).unwrap())
+        .collect();
+    for chars in [
+        "",
+        "好",
+        "😀",
+        "a",
+        "a好",
+        "ace",
+        "éé😀",
+        "0123456789abcdefZ",
+        &long,
+        &format!("A{long}😀"),
+    ] {
+        let yes = v
+            .compile::<String>(format!("containsany(\"{chars}\")"))
+            .unwrap();
+        let no = v
+            .compile::<String>(format!("excludesall(\"{chars}\")"))
+            .unwrap();
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let (yes, no, chars) = (yes.clone(), no.clone(), chars.to_owned());
+            tasks.push(tokio::spawn(async move {
+                for _ in 0..3 {
+                    for text in [
+                        "",
+                        "a",
+                        "A",
+                        "Z",
+                        "😀",
+                        "e\u{301}",
+                        "é",
+                        "🫠",
+                        "一",
+                        "好",
+                        "🦀".repeat(100).as_str(),
+                        &format!("{}{}", "z".repeat(128), chars.chars().last().unwrap_or('!')),
+                    ] {
+                        let hit = text.chars().any(|c| chars.contains(c));
+                        let value = text.to_owned();
+                        let a = yes.check(&value).await;
+                        let b = no.check(&value).await;
+                        assert_eq!(a.is_ok(), hit, "{text:?}");
+                        assert_eq!(b.is_ok(), !hit, "{text:?}");
+                        let err = if hit { b } else { a }.unwrap_err();
+                        assert_eq!(
+                            err.fields().unwrap()[0].params().text("value"),
+                            Some(chars.as_str())
+                        );
+                    }
+                }
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn text_rules_work_with_derive_and_dynamic_schema_types() {
+    #[derive(Validate)]
+    struct Record {
+        #[validate(
+            length(min = 2, max = 4),
+            containsany(value = "🦀A"),
+            excludesall(value = "xX")
+        )]
+        text: String,
+    }
+    let schema = Schema::from_json(
+        r#"{"fields":{"text":{"rules":"length(min=2,max=4),containsany=🦀A,excludesall=xX"}}}"#,
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    for (text, ok) in [
+        ("A🦀", true),
+        ("A", false),
+        ("e\u{301}A", true),
+        ("A🦀X", false),
+        ("BBBB", false),
+        ("ABCDE", false),
+    ] {
+        let data = json!({"text": text});
+        for result in [
+            v.validate(&Record { text: text.into() }).await,
+            v.check_map(&data).await,
+            v.check_serde(&data).await,
+        ] {
+            assert_eq!(result.is_ok(), ok, "{text}: {result:?}");
+        }
+    }
+    for name in ["containsany", "excludesall"] {
+        assert!(
+            v.value(&42, format!("{name}=abc"))
+                .await
+                .unwrap_err()
+                .is_failed()
+        );
+    }
+}

@@ -37,6 +37,8 @@ macro_rules! handlers {
         #[derive(Clone)]
         pub(crate) enum Handler {
             $($name,)+
+            #[cfg(feature = "format")]
+            Regex(Regex),
             Erased(std::sync::Arc<dyn crate::core::Runner>),
         }
 
@@ -46,9 +48,20 @@ macro_rules! handlers {
         }
 
         impl Handler {
+            // Bind stateful built-ins once per action, before sharing it.
+            pub(crate) fn bind(&self, _params: &crate::Params) -> Self {
+                match self {
+                    #[cfg(feature = "format")]
+                    Self::Regex(rule) => Self::Regex(rule.bind(_params)),
+                    _ => self.clone(),
+                }
+            }
+
             pub(crate) fn runner(&self) -> &dyn crate::core::Runner {
                 match self {
                     $(Self::$name => &$name,)+
+                    #[cfg(feature = "format")]
+                    Self::Regex(rule) => rule,
                     Self::Erased(rule) => rule.as_ref(),
                 }
             }
@@ -56,6 +69,8 @@ macro_rules! handlers {
             pub(crate) async fn check(&self, field: &crate::Field<'_>) -> Result<Outcome, Error> {
                 match self {
                     $(Self::$name => crate::Rule::check(&$name, field).await.map(Outcome::from),)+
+                    #[cfg(feature = "format")]
+                    Self::Regex(rule) => crate::Rule::check(rule, field).await.map(Outcome::from),
                     Self::Erased(rule) => rule.check(field).await,
                 }
             }
@@ -80,12 +95,21 @@ handlers! {
     "noneof" => NoneOf,
     "oneofci" => OneOfCi,
     "noneofci" => NoneOfCi,
+    "containsany" => ContainsAny,
+    "excludesall" => ExcludesAll,
+}
+
+#[cfg(feature = "format")]
+impl Handler {
+    pub(crate) fn regex(capacity: usize) -> Self {
+        Self::Regex(Regex::new(capacity))
+    }
 }
 
 // Rules with mutable caches belong to one configuration.
 pub(crate) fn load_local(_registry: &mut Registry) -> Result<(), Error> {
     #[cfg(feature = "format")]
-    _registry.rule("regex", Regex::default())?;
+    _registry.handler("regex".into(), Handler::regex(crate::core::CAPACITY))?;
     Ok(())
 }
 
@@ -95,10 +119,8 @@ pub(crate) fn load(registry: &mut Registry) -> Result<(), Error> {
     registry.rule("ne_ignore_case", NeIgnoreCase)?;
     registry.rule("unique", Unique)?;
     registry.rule("contains", Contains)?;
-    registry.rule("containsany", ContainsAny)?;
     registry.rule("containsrune", ContainsRune)?;
     registry.rule("excludes", Excludes)?;
-    registry.rule("excludesall", ExcludesAll)?;
     registry.rule("excludesrune", ExcludesRune)?;
     registry.rule("startswith", StartsWith)?;
     registry.rule("endswith", EndsWith)?;
