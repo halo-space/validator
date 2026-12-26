@@ -94,9 +94,9 @@ impl Group {
 pub(super) enum Mode {
     Value,
     Fields,
-    FieldsWithAliases,
+    Schema,
     FieldsAndItems,
-    FieldsAndItemsWithAliases,
+    SchemaWithItems,
 }
 
 impl Mode {
@@ -104,11 +104,11 @@ impl Mode {
         !matches!(self, Self::Value)
     }
     pub(super) const fn items(self) -> bool {
-        matches!(self, Self::FieldsAndItems | Self::FieldsAndItemsWithAliases)
+        matches!(self, Self::FieldsAndItems | Self::SchemaWithItems)
     }
     pub(super) const fn alias(self) -> Self {
         match self {
-            Self::FieldsWithAliases | Self::FieldsAndItemsWithAliases => self,
+            Self::Schema | Self::SchemaWithItems => self,
             Self::Value | Self::Fields | Self::FieldsAndItems => Self::Value,
         }
     }

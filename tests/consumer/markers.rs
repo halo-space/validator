@@ -128,3 +128,39 @@ async fn json_f32_keys_match_wire_names_and_detect_duplicates() {
         }
     }
 }
+
+#[tokio::test]
+async fn json_equal_decimals_match_across_float_widths() {
+    #[derive(serde::Serialize)]
+    struct Pair {
+        left: f32,
+        right: f64,
+    }
+    let v = Validator::with_schema(
+        Schema::from_json(
+            r#"{"fields":{"left":{"type":"float","rules":"eq_field=right"},"right":{"type":"float"}}}"#,
+        )
+        .unwrap(),
+    );
+
+    // The workspace enables arbitrary_precision. Run these pairs in the
+    // isolated default consumer too, where JSON parsing differs by one ULP.
+    for left in [3e23_f32, -1.0123221e-27, -1.2762222e30, DECIMAL_TIE, -0.0] {
+        let decimal = serde_json::to_string(&left).unwrap();
+        let right = decimal.parse::<f64>().unwrap();
+        let pair = Pair { left, right };
+        let wire = serde_json::to_string(&pair).unwrap();
+        v.check_map(&serde_json::from_str(&wire).unwrap())
+            .await
+            .unwrap();
+        v.check_serde(&pair).await.unwrap();
+
+        // Keep exact comparisons. A neighboring f64 must still fail.
+        let next = Pair {
+            left,
+            right: right.next_up(),
+        };
+        let error = v.check_serde(&next).await.unwrap_err();
+        assert_eq!(error.fields().unwrap()[0].rule(), "eq_field");
+    }
+}

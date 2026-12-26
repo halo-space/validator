@@ -59,7 +59,9 @@ fields:
 
 Schema 配置采用严格模式：顶层只允许 `fields`，字段定义只允许 `type`、`rules` 和 `fields`。`type` 只接受 `string`、`boolean`、`int`、`uint`、`float`、`array`、`object`，只有 `object` 和 `array` 可以定义嵌套 `fields`。即使 `fields: {}` 为空，它仍然表示结构声明：省略 `type` 时推断为 `object`，标量类型配置空 `fields` 仍会报错，array 配置空 `fields` 时每个元素仍必须是 object；完全没有 `fields` 的 array 不限制元素必须是 object。未知键或未知类型返回 `Error::InvalidSchema`；不符合 Rule `Signature` 的参数在 Schema 编译时返回 `Error::InvalidRuleExpression`。语义参数也会在缓存 Schema Tree 构建时完成预检，早于根数据或字段数据的类型检查短路。
 
-Schema 面向 JSON/YAML 数据。它支持把 `datetime` 当成字符串规则使用，但不支持原生 `SystemTime` 值，也不支持 `type: time`。数字规则按 Schema 声明族执行：`int` 使用有符号整数，`uint` 使用无符号整数，`float` 只接受浮点形式。整数值不能通过 `type: float`，浮点值也不能通过 `type: int`。
+Schema 面向 JSON/YAML 数据。它支持把 `datetime` 当成字符串规则使用，但不支持原生 `SystemTime` 值，也不支持 `type: time`。即使省略 `type`，`gt`、`gte`、`lt` 和 `lte` 也必须指定比较值，例如 `gt=0`。直接规则、别名和候选分支中缺少比较值时，`prepare()` 会返回 `Error::InvalidRuleExpression`。
+
+数字规则按 Schema 声明族执行：`int` 使用有符号整数，`uint` 使用无符号整数，`float` 只接受浮点形式。整数值不能通过 `type: float`，浮点值也不能通过 `type: int`。
 
 JSON 整数超出常规 `i64`、`u64` 范围时，请在应用中启用 `serde_json/arbitrary_precision` 后再解析输入。校验库保留调用方的依赖配置。比较和 `unique` 按整数精度处理，支持到 `i128` 和 `u128`。待校验的整数超出支持范围，或浮点数的指数导致 `f64` 溢出时，返回 `Error::InvalidData`。已经舍入成浮点数的输入无法恢复原始整数。
 
@@ -98,7 +100,7 @@ Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`se
 
 顶层和嵌套的 `serde_json::value::RawValue` 同样检查重复键，内部 JSON 与外层对象共用序列化深度上限。键名按 JSON 转义解码后的文本比较，`"a"` 和 `"\u0061"` 视为同名。
 
-`check_serde` 遇到 NaN 或正负无穷会返回 `Error::InvalidData`，包括嵌套容器中的浮点数。真实的空值和 `None` 保持原有语义。`f32` 使用其十进制表示。如果先转成 `serde_json::Value`，非有限数可能已经变成空值，`check_map` 无法还原。
+`check_serde` 遇到 NaN 或正负无穷会返回 `Error::InvalidData`，包括嵌套容器中的浮点数。真实的空值和 `None` 保持原有语义。对 `f32` 字段，`check_serde` 将 `serde_json` 输出的十进制文本直接解析成 `f64`，使十进制表示相同的 `f32` 和 `f64` 字段在精确比较时相等。Map 键保留原来的十进制文本。`check_map` 使用输入中已有的数值，无法还原之前的舍入损失或已变为空值的非有限数。
 
 `Schema::from_json` 会拒绝任意层级的重复键。即使其他依赖启用了
 `serde_json/arbitrary_precision`，也可直接使用 `{"min": 0.5}` 这样的数字参数。

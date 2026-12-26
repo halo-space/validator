@@ -162,3 +162,73 @@ async fn hits_protect_hot_rules_from_eviction() {
     let stats = v.stats();
     assert_eq!((stats.compiled_hits, stats.compiled_misses), (2, 3));
 }
+
+#[tokio::test]
+async fn optional_json_null_has_the_same_presence_across_inputs() {
+    #[derive(Serialize, Validate)]
+    struct Input {
+        #[validate(required)]
+        a: Option<serde_json::Value>,
+        #[validate(required_if(a = "null"))]
+        b: String,
+    }
+
+    let schema = Schema::from_json(
+        r#"{"fields":{"a":{"rules":"required"},"b":{"rules":"required_if(a=null)"}}}"#,
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    let plan = v.compile::<Option<serde_json::Value>>("required").unwrap();
+    for a in [
+        None,
+        Some(json!(null)),
+        Some(json!(false)),
+        Some(json!(true)),
+    ] {
+        let missing = a.as_ref().is_none_or(serde_json::Value::is_null);
+        let input = Input {
+            a,
+            b: String::new(),
+        };
+        let expected = if missing {
+            vec!["required", "required_if"]
+        } else {
+            vec![]
+        };
+        assert_eq!(rules(v.validate(&input).await), expected);
+        assert_eq!(rules(v.check_map(&json!(input)).await), expected);
+        assert_eq!(rules(v.check_serde(&input).await), expected);
+        let required = rules(plan.check(&input.a).await);
+        let condition = rules(v.partial(&input, ["b"]).await);
+        if missing {
+            assert_eq!(required, ["required"]);
+            assert_eq!(condition, ["required_if"]);
+        } else {
+            assert!(required.is_empty() && condition.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn optional_presence_and_unique_distinguish_null_from_present_defaults() {
+    let v = Validator::new();
+    let null = Some(json!(null));
+    let pair = vec![None, null.clone()];
+    assert_eq!(rules(v.value(&pair, "unique").await), ["unique"]);
+    assert_eq!(
+        rules(v.value(&[null.clone(), null.clone()], "unique").await),
+        ["unique"]
+    );
+    v.value(&null, "min=1").await.unwrap();
+    v.value(&[null, Some(json!(false))], "unique")
+        .await
+        .unwrap();
+    assert_eq!(
+        rules(v.value(&Some(None::<u8>), "required").await),
+        ["required"]
+    );
+    v.value(&Some(Some(false)), "required").await.unwrap();
+    v.value(&Some(0_u32), "required").await.unwrap();
+    v.value(&Some(""), "required").await.unwrap();
+    v.value(&Some(Vec::<i32>::new()), "required").await.unwrap();
+}

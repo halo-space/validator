@@ -79,7 +79,7 @@ unique(email,profile.id)
 - `Vec`、数组、切片、Map 按元素数量比较。
 - 有符号整数、无符号整数、浮点数分别按自己的数值族处理。
 - `std::time::SystemTime` 支持无参数时间比较，也支持同类型 `*_field` 字段间比较。
-- `Option::None` 会跳过非 `required` 规则，但会让 `required` 失败。
+- `None`、`Some(None)` 和 `Some(serde_json::Value::Null)` 都表示缺失，无法通过 `required`，匹配 `null` 条件，在 `unique` 中视作相同的键。`Some(false)`、`Some(0)` 和 `Some()` 都满足 `required`。
 
 浮点比较、范围和跨字段条件的参数必须在声明精度下为有限数。`ne=NaN`、`lt=inf`、`max=1e999` 会在参数预检时返回 `Error::InvalidRuleExpression`。`1e39` 可以用作 `f64` 的边界，转换成 `f32` 时会溢出。字符串仍然可以按字面量匹配 `"NaN"`。
 

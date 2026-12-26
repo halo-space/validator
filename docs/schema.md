@@ -83,6 +83,10 @@ before root or field input type checks can short-circuit rule execution.
 
 Schema validation is JSON/YAML-data oriented. It supports `datetime` as a string
 rule, but does not support native `SystemTime` values or `type: time`.
+Schema rules `gt`, `gte`, `lt` and `lte` always need a comparison value, such
+as `gt=0`. Even if `type` is omitted, `prepare()` rejects a missing bound in
+a rule, alias or alternative with `Error::InvalidRuleExpression`.
+
 Numeric rules follow the declared Schema family: `int` is signed, `uint` is
 unsigned, and `float` requires a floating-point JSON/YAML value. An integer
 token is rejected for `type: float`, and a floating-point token is rejected for
@@ -172,9 +176,11 @@ data with `Error::InvalidData`. Real nulls and `None` keep their usual
 meaning. For `f32` values and map keys, `check_serde` uses the spelling
 that `serde_json` writes for the original `f32`. For example, a key of
 `1e-6_f32` and the string key `"0.000001"` in one object are duplicates.
-If you convert to
-`serde_json::Value` first, a non-finite number may already have become
-null and `check_map` cannot recover its original value.
+For numeric fields, `check_serde` parses that decimal directly as an `f64`.
+This keeps identical decimal values equal across `f32` and `f64` fields
+without a tolerance. Map keys keep their original spelling.
+`check_map` uses the numbers already present in the input. It cannot undo
+rounding or recover a non-finite number converted to null.
 
 `Schema::from_json` rejects duplicate keys at every level. Numeric parameters
 such as `{"min": 0.5}` work even when another dependency enables

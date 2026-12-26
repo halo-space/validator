@@ -90,9 +90,9 @@ impl Group {
         mut inspect: impl FnMut(&str, &Signature, &Params, bool) -> Result<(), Error>,
     ) -> Result<Self, Error> {
         let mode = if items {
-            Mode::FieldsAndItemsWithAliases
+            Mode::SchemaWithItems
         } else {
-            Mode::FieldsWithAliases
+            Mode::Schema
         };
         // Schema paths are derived from the exact binding that will execute.
         let mut expansion = Expansion {
@@ -194,7 +194,10 @@ impl Group {
 
         match registry.get(name) {
             Some(Entry::Rule { handler, extension }) => {
-                let signature = handler.metadata().signature();
+                let signature = match mode {
+                    Mode::Schema | Mode::SchemaWithItems => handler.schema_signature(),
+                    _ => handler.metadata().signature(),
+                };
                 let params = signature.bind(name, params)?;
                 if let Some(inspect) = &mut aliases.inspect {
                     inspect(name, &signature, &params, *extension)?;

@@ -163,7 +163,10 @@ impl<'a> Serializer for Output<'a> {
         if !self.plan.keep() && value.is_finite() {
             return Ok(Value::Null);
         }
-        decimal(value)?.parse().map(Value::Number)
+        // Use the same correctly rounded conversion as f64 rule parameters.
+        // The default JSON number parser can round the same decimal differently.
+        let number = decimal(value)?.parse::<f64>().map_err(Error::custom)?;
+        Json.serialize_f64(number)
     }
     fn serialize_f64(self, value: f64) -> Result<Value> {
         if !value.is_finite() {

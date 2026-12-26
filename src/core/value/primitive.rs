@@ -17,11 +17,13 @@ impl<T: Value> Value for Option<T> {
     }
 
     fn is_none(&self) -> bool {
-        self.is_none()
+        self.as_ref().is_none_or(Value::is_none)
     }
 
     fn required(&self) -> bool {
-        self.is_some()
+        // A present optional may hold JSON null or another absent option.
+        // Zero, false and empty strings still count as present.
+        !Value::is_none(self)
     }
 
     fn is_default(&self) -> bool {

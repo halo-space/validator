@@ -71,6 +71,8 @@ struct Settings {
 
 `enabled == false` 会通过 `required`。如果要判断字段是否为默认值，使用 `isdefault`。
 
+对于 `Option<serde_json::Value>`，`Some(serde_json::Value::Null)` 和 `None` 都不满足 `required`，也都会命中 `required_if(status = "null")` 中对 `status` 的空值判断。`Some(false)` 仍满足 `required`。
+
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
 
 ### 升级到 0.5.17
@@ -284,11 +286,15 @@ Validator::with_schema(schema).check_serde(&user).await?;
 
 若省略 `type`，`check_map` 和 `check_serde` 会在执行当前字段的 `omitempty`、别名和候选分支之前检查实际类型。例如对整数 `1` 使用 `required|eq=oops` 会返回 `Error::InvalidRuleExpression`。若希望在 `prepare()` 阶段发现这类错误，请显式声明字段类型。
 
+Schema 的 `gt`、`gte`、`lt` 和 `lte` 需要比较值，例如 `gt=0`。即使字段没有声明类型或规则藏在别名、候选分支中，`prepare()` 也会拒绝缺少比较值的配置。原生 `SystemTime` 仍支持与当前时间进行无参数比较。
+
 浮点规则的边界值和条件参数必须是声明精度下的有限数。`max=1e999` 或 `ne=NaN` 等配置会返回 `Error::InvalidRuleExpression`。
 
 如果业务字段可能出现 NaN 或无穷大，直接将原始对象传给 `check_serde`。这些值会返回 `Error::InvalidData`。提前转为 JSON 可能丢失非有限数与空值的区别。
 
 从 `0.5.23` 起，`check_serde` 按 `serde_json` 输出的原始 `f32` 十进制形式处理字段值和 Map 键。例如 `1e-6_f32` 与字符串键 `"0.000001"` 同时出现时会报告重复键。`check_map` 遇到超范围的根数字或对象数组中的超范围数字时会返回 `Error::InvalidData`。同一位置的普通数字仍会触发 `type` 校验错误。
+
+从 `0.5.24` 起，`check_serde` 对 `f32` 字段的十进制文本按 `f64` 精度解析。例如两个字段分别为 `3e23_f32` 和 `3e23_f64`，序列化文本相同，`eq_field` 能通过。比较仍然精确，`check_map` 使用传入的 JSON 中已有的数值。
 
 Schema 的 JSON 配置禁止重复键。避免同时声明 `a.b` 和对象 `a` 的子字段 `b`，两者会生成相同的错误路径。
 

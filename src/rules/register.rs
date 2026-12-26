@@ -88,6 +88,17 @@ macro_rules! handlers {
     };
 }
 
+impl Handler {
+    pub(crate) fn schema_signature(&self) -> crate::Signature {
+        // Only native SystemTime can compare against the captured clock.
+        // Even an untyped JSON field must supply an explicit bound.
+        match self {
+            Self::Gt | Self::Gte | Self::Lt | Self::Lte => crate::Signature::text("value"),
+            _ => self.metadata().signature(),
+        }
+    }
+}
+
 handlers! {
     all() => {
         "required" => Required,

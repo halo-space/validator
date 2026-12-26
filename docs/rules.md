@@ -107,7 +107,10 @@ Ordered comparison and size rules dispatch by field type:
 - `int`, `uint`, and `float` values use their own numeric families.
 - `std::time::SystemTime` supports no-parameter time comparison against a
   captured `now` and same-kind `*_field` comparison.
-- `Option::None` skips non-`required` rules and fails `required`.
+- `None`, `Some(None)` and `Some(serde_json::Value::Null)` represent missing
+  values. They fail `required`, match a `null` condition and share one key for
+  `unique`. Other present options, including `Some(false)`, `Some(0)` and
+  `Some("")`, satisfy `required`. Rules that skip missing values still skip them.
 
 Floating-point comparisons, ranges and cross-field conditions require finite
 parameters in the declared precision. Preflight returns `Error::InvalidRuleExpression`

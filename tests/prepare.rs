@@ -276,3 +276,50 @@ async fn nested_dive_preflights_only_the_current_dynamic_item() {
         Err(Error::InvalidRuleExpression { expression, .. }) if expression == "oneofci"
     ));
 }
+
+#[tokio::test]
+async fn schema_comparisons_require_bounds_during_binding() {
+    for rule in ["gt", "gte", "lt", "lte"] {
+        for expr in [
+            rule.to_owned(),
+            format!("required|{rule}"),
+            "outer".to_owned(),
+        ] {
+            let schema =
+                Schema::from_json(json!({"fields":{"x":{"rules":expr}}}).to_string()).unwrap();
+            let config = Config::new()
+                .alias("inner", format!("omitempty,{rule}"))
+                .unwrap()
+                .alias("outer", "required|inner")
+                .unwrap();
+            let v = Validator::with_schema(config.bind(schema));
+            for result in [
+                v.prepare(),
+                v.check_map(&json!({})).await,
+                v.check_serde(&json!({"x":1})).await,
+            ] {
+                assert!(
+                    matches!(result, Err(Error::InvalidRuleExpression {ref expression,ref reason})
+                    if expression == rule && reason.contains("value")),
+                    "{expr}: {result:?}"
+                );
+            }
+        }
+        Validator::new()
+            .compile::<std::time::SystemTime>(rule)
+            .unwrap();
+    }
+
+    let schema =
+        Schema::from_yaml("fields:\n  rows:\n    type: array\n    fields:\n      x: {rules: gt}")
+            .unwrap();
+    assert!(matches!(
+        Validator::with_schema(schema).prepare(),
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    let schema = Schema::from_json(r#"{"fields":{"x":{"rules":"gt=0,lte=10"}}}"#).unwrap();
+    let v = Validator::with_schema(schema);
+    v.prepare().unwrap();
+    v.check_map(&json!({"x":5})).await.unwrap();
+    assert!(v.check_map(&json!({"x":0})).await.unwrap_err().is_failed());
+}
