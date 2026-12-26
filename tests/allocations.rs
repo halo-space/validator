@@ -52,6 +52,7 @@ struct Labels {
 #[tokio::test(flavor = "current_thread")]
 async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     check_lookup_budgets().await;
+    serde_budgets().await;
     const N: usize = 1024;
     let v = Validator::new();
     ALLOC.store(0, Relaxed);
@@ -280,4 +281,67 @@ async fn check_lookup_budgets() {
     assert!(map.0 < 96, "{map:?}");
     assert_eq!(choices.0, 0);
     assert!(wide.1 < 8192, "{wide:?}");
+}
+
+async fn serde_budgets() {
+    #[derive(serde::Serialize)]
+    struct Payload {
+        name: String,
+        rows: Vec<Row>,
+    }
+    #[derive(serde::Serialize)]
+    struct Row {
+        id: u32,
+        text: String,
+        enabled: bool,
+    }
+    async fn counts(v: &Validator, input: &(impl serde::Serialize + Sync)) -> (usize, usize) {
+        v.check_serde(input).await.unwrap();
+        ALLOC.store(0, Relaxed);
+        BYTES.store(0, Relaxed);
+        v.check_serde(input).await.unwrap();
+        (ALLOC.load(Relaxed), BYTES.load(Relaxed))
+    }
+    let validator = |fields| {
+        Validator::with_schema(Schema::from_json(json!({"fields":fields}).to_string()).unwrap())
+    };
+    let simple = validator(json!({"name":{"type":"string","rules":"required"}}));
+    let mut map = json!({"name":"halo"});
+    for i in 0..4096 {
+        map[format!("extra{i:04}")] = json!("x");
+    }
+    let mut payload = Payload {
+        name: "halo".into(),
+        rows: (1..=1024)
+            .map(|id| Row {
+                id,
+                text: "x".repeat(64),
+                enabled: false,
+            })
+            .collect(),
+    };
+    let partial = validator(
+        json!({"name":{"type":"string","rules":"required"},"rows":{"type":"array","fields":{"id":{"type":"uint","rules":"required"}}}}),
+    );
+    let keep =
+        validator(json!({"name":{"type":"string"},"rows":{"type":"array","rules":"required"}}));
+    let extra = counts(&simple, &map).await;
+    let unused = counts(&simple, &payload).await;
+    let selected = counts(&partial, &payload).await;
+    let retained = counts(&keep, &serde_json::to_value(&payload).unwrap()).await;
+    eprintln!(
+        "serde calls/bytes: extra={extra:?} unused={unused:?} selected={selected:?} retained={retained:?}"
+    );
+    assert!(unused.0 < 16 && unused.1 < 4096, "{unused:?}");
+    assert!(extra.0 < 5000 && extra.1 < 600000, "{extra:?}");
+    // Dev builds unify serde_json/arbitrary_precision, so every retained
+    // integer also owns its decimal text. A larger discarded string must
+    // add no allocations or bytes to either projection.
+    assert!(selected.0 < 3300, "{selected:?}");
+    assert!(retained.0 < 10000, "{retained:?}");
+    for row in &mut payload.rows {
+        row.text = "y".repeat(4096);
+    }
+    assert_eq!(counts(&simple, &payload).await, unused);
+    assert_eq!(counts(&partial, &payload).await, selected);
 }

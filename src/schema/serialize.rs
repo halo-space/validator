@@ -1,150 +1,247 @@
-//! Check numbers and object keys before JSON conversion loses information.
+//! Project Serde events onto the compiled tree in a single traversal.
+//! Discarding a value suppresses storage, never its input checks.
 mod key;
 mod object;
 mod raw;
+mod sequence;
 
-use std::collections::HashSet;
+use serde::ser::{Error as _, Serialize, Serializer};
+use serde_json::{Error, Result, Value, value::Serializer as Json};
 
-use object::{Fields, Object};
-use serde::ser::{self, Error as _, Serialize, Serializer};
+use super::compile::Scope;
+use object::{Object, Record};
+use sequence::Sequence;
 
-pub(crate) fn convert<T: Serialize + ?Sized>(data: &T) -> serde_json::Result<serde_json::Value> {
-    serde_json::to_value(Checked(data, 0))
-}
-
-// Serialization precedes schema traversal. Count wrapper and container
-// calls separately from logical object scopes, including undeclared data.
+// Count wrapper and container calls separately from logical schema scopes.
 const MAX_FRAMES: usize = 128;
 
-struct Checked<T>(T, usize);
+pub(super) fn convert<T: Serialize + ?Sized>(data: &T, root: &Scope) -> Result<Value> {
+    Output {
+        plan: Plan::Object(root),
+        depth: 0,
+    }
+    .write(data)
+}
 
-impl<T: Serialize + ?Sized> Serialize for Checked<&T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.1 >= MAX_FRAMES {
-            return Err(S::Error::custom(format_args!(
-                "serialization exceeds depth limit of {MAX_FRAMES} frames"
-            )));
+#[derive(Clone, Copy)]
+pub(super) enum Plan<'a> {
+    Full,
+    Object(&'a Scope),
+    Array(&'a Scope),
+    Discard,
+}
+
+impl<'a> Plan<'a> {
+    pub(super) fn keep(self) -> bool {
+        !matches!(self, Self::Discard)
+    }
+
+    #[inline(always)]
+    pub(super) fn field(self, key: &str) -> Self {
+        let Self::Object(scope) = self else {
+            return self;
+        };
+        // Most rows have a handful of fields. Equality can reject different
+        // lengths immediately, without ordering each pair of names.
+        let fields = &scope.fields;
+        let found = if fields.len() <= 8 {
+            fields.iter().find(|(name, _)| name == key)
+        } else {
+            fields
+                .binary_search_by(|(name, _)| name.as_str().cmp(key))
+                .ok()
+                .map(|i| &fields[i])
+        };
+        let Some((_, node)) = found else {
+            return Self::Discard;
+        };
+        if scope.project_children
+            && let Some(children) = node.children.declared()
+        {
+            if node.project_items {
+                return Self::Array(children);
+            }
+            if node.group.is_empty() {
+                return Self::Object(children);
+            }
         }
-        self.0.serialize(Checked(serializer, self.1 + 1))
+        Self::Full
+    }
+
+    pub(super) fn item(self) -> Self {
+        match self {
+            Self::Array(scope) => Self::Object(scope),
+            Self::Discard => Self::Discard,
+            _ => Self::Full,
+        }
     }
 }
 
-macro_rules! forward {
-    ($($method:ident($($arg:ident: $ty:ty),*)),*) => {$(
-        fn $method(self, $($arg: $ty),*) -> Result<Self::Ok, Self::Error> {
-            self.0.$method($($arg),*)
+#[derive(Clone, Copy)]
+struct Output<'a> {
+    plan: Plan<'a>,
+    depth: usize,
+}
+
+fn next(depth: usize) -> Result<usize> {
+    if depth >= MAX_FRAMES {
+        return Err(Error::custom(format_args!(
+            "serialization exceeds depth limit of {MAX_FRAMES} frames"
+        )));
+    }
+    Ok(depth + 1)
+}
+
+fn decimal(value: f32) -> Result<f64> {
+    if !value.is_finite() {
+        return Err(Error::custom("non-finite f32"));
+    }
+    // Match the decimal JSON spelling without widening the binary approximation.
+    value.to_string().parse().map_err(Error::custom)
+}
+
+impl<'a> Output<'a> {
+    #[inline]
+    fn write<T: Serialize + ?Sized>(self, value: &T) -> Result<Value> {
+        value.serialize(Self {
+            depth: next(self.depth)?,
+            ..self
+        })
+    }
+
+    #[inline(always)]
+    fn field(self, name: &str) -> Self {
+        Self {
+            plan: self.plan.field(name),
+            ..self
+        }
+    }
+
+    fn variant(self, name: &'static str, value: Value) -> Value {
+        let mut object = serde_json::Map::new();
+        if self.plan.keep() {
+            object.insert(name.into(), value);
+        }
+        Value::Object(object)
+    }
+}
+
+macro_rules! scalar {
+    ($($method:ident($ty:ty)),* $(,)?) => {$(
+        #[inline]
+        fn $method(self, value: $ty) -> Result<Value> {
+            if self.plan.keep() { Json.$method(value) } else { Ok(Value::Null) }
         }
     )*};
 }
 
-macro_rules! container {
-    ($($ty:ident => $method:ident($($arg:ident: $arg_ty:ty),*)),*) => {$(
-        type $ty = Checked<S::$ty>;
-        fn $method(self, $($arg: $arg_ty),*) -> Result<Self::$ty, Self::Error> {
-            self.0.$method($($arg),*).map(|inner| Checked(inner, self.1))
+impl<'a> Serializer for Output<'a> {
+    type Ok = Value;
+    type Error = Error;
+    type SerializeSeq = Sequence<'a>;
+    type SerializeTuple = Sequence<'a>;
+    type SerializeTupleStruct = Sequence<'a>;
+    type SerializeTupleVariant = Sequence<'a>;
+    type SerializeMap = Object<'a>;
+    type SerializeStruct = raw::Struct<'a>;
+    type SerializeStructVariant = Record<'a>;
+
+    scalar! {
+        serialize_bool(bool), serialize_char(char), serialize_str(&str), serialize_bytes(&[u8]),
+        serialize_i8(i8), serialize_i16(i16), serialize_i32(i32), serialize_i64(i64),
+        serialize_u8(u8), serialize_u16(u16), serialize_u32(u32), serialize_u64(u64),
+    }
+
+    // Delegate range checks to serde_json even for discarded values. Its
+    // supported range depends on the consuming application's features.
+    fn serialize_i128(self, value: i128) -> Result<Value> {
+        Json.serialize_i128(value)
+    }
+    fn serialize_u128(self, value: u128) -> Result<Value> {
+        Json.serialize_u128(value)
+    }
+    fn serialize_f32(self, value: f32) -> Result<Value> {
+        if !self.plan.keep() && value.is_finite() {
+            return Ok(Value::Null);
         }
-    )*};
-}
-
-macro_rules! object {
-    ($($ty:ident($keys:ty) => $method:ident($($arg:ident: $arg_ty:ty),*)),*) => {$(
-        type $ty = Object<S::$ty, $keys>;
-        fn $method(self, $($arg: $arg_ty),*) -> Result<Self::$ty, Self::Error> {
-            self.0.$method($($arg),*).map(|inner| Object {
-                inner, depth: self.1, keys: Default::default(),
-            })
+        Json.serialize_f64(decimal(value)?)
+    }
+    fn serialize_f64(self, value: f64) -> Result<Value> {
+        if !value.is_finite() {
+            return Err(Error::custom("non-finite f64"));
         }
-    )*};
-}
-
-impl<S: Serializer> Serializer for Checked<S> {
-    type Ok = S::Ok;
-    type Error = S::Error;
-
-    forward! {
-        serialize_bool(v: bool), serialize_char(v: char), serialize_str(v: &str),
-        serialize_bytes(v: &[u8]), serialize_none(), serialize_unit(),
-        serialize_i8(v: i8), serialize_i16(v: i16), serialize_i32(v: i32), serialize_i64(v: i64), serialize_i128(v: i128),
-        serialize_u8(v: u8), serialize_u16(v: u16), serialize_u32(v: u32), serialize_u64(v: u64), serialize_u128(v: u128),
-        serialize_unit_struct(name: &'static str),
-        serialize_unit_variant(name: &'static str, index: u32, variant: &'static str)
-    }
-
-    container! {
-        SerializeSeq => serialize_seq(len: Option<usize>),
-        SerializeTuple => serialize_tuple(len: usize),
-        SerializeTupleStruct => serialize_tuple_struct(name: &'static str, len: usize),
-        SerializeTupleVariant => serialize_tuple_variant(name: &'static str, index: u32, variant: &'static str, len: usize)
-    }
-
-    object! {
-        SerializeMap(HashSet<String>) => serialize_map(len: Option<usize>),
-        SerializeStructVariant(Fields) => serialize_struct_variant(name: &'static str, index: u32, variant: &'static str, len: usize)
-    }
-
-    type SerializeStruct = raw::Struct<S>;
-
-    fn serialize_struct(
-        self,
-        name: &'static str,
-        len: usize,
-    ) -> Result<Self::SerializeStruct, Self::Error> {
-        raw::Struct::new(self.0, self.1, name, len)
-    }
-
-    fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {
-        if !v.is_finite() {
-            return Err(S::Error::custom("non-finite f32"));
+        if self.plan.keep() {
+            Json.serialize_f64(value)
+        } else {
+            Ok(Value::Null)
         }
-        // Use the same decimal as JSON text, without widening the binary approximation.
-        let decimal = v.to_string().parse::<f64>().map_err(S::Error::custom)?;
-        self.0.serialize_f64(decimal)
     }
-    fn serialize_f64(self, v: f64) -> Result<Self::Ok, Self::Error> {
-        if !v.is_finite() {
-            return Err(S::Error::custom("non-finite f64"));
-        }
-        self.0.serialize_f64(v)
+    fn serialize_none(self) -> Result<Value> {
+        Ok(Value::Null)
     }
-    fn serialize_some<T: Serialize + ?Sized>(self, v: &T) -> Result<Self::Ok, Self::Error> {
-        self.0.serialize_some(&Checked(v, self.1))
+    fn serialize_unit(self) -> Result<Value> {
+        Ok(Value::Null)
+    }
+    fn serialize_unit_struct(self, _: &'static str) -> Result<Value> {
+        Ok(Value::Null)
+    }
+    fn serialize_unit_variant(self, _: &'static str, _: u32, name: &'static str) -> Result<Value> {
+        self.serialize_str(name)
+    }
+    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<Value> {
+        self.write(value)
     }
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
-        name: &'static str,
-        v: &T,
-    ) -> Result<Self::Ok, Self::Error> {
-        self.0.serialize_newtype_struct(name, &Checked(v, self.1))
+        _: &'static str,
+        value: &T,
+    ) -> Result<Value> {
+        self.write(value)
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
         self,
+        _: &'static str,
+        _: u32,
         name: &'static str,
-        index: u32,
-        variant: &'static str,
-        v: &T,
-    ) -> Result<Self::Ok, Self::Error> {
-        self.0
-            .serialize_newtype_variant(name, index, variant, &Checked(v, self.1))
+        value: &T,
+    ) -> Result<Value> {
+        let output = self.field(name);
+        Ok(output.variant(name, output.write(value)?))
     }
-    fn is_human_readable(&self) -> bool {
-        self.0.is_human_readable()
+    #[inline]
+    fn serialize_seq(self, len: Option<usize>) -> Result<Sequence<'a>> {
+        Ok(Sequence::new(self, len, None))
+    }
+    fn serialize_tuple(self, len: usize) -> Result<Sequence<'a>> {
+        self.serialize_seq(Some(len))
+    }
+    fn serialize_tuple_struct(self, _: &'static str, len: usize) -> Result<Sequence<'a>> {
+        self.serialize_seq(Some(len))
+    }
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        name: &'static str,
+        len: usize,
+    ) -> Result<Sequence<'a>> {
+        Ok(Sequence::new(self.field(name), Some(len), Some(name)))
+    }
+    #[inline]
+    fn serialize_map(self, len: Option<usize>) -> Result<Object<'a>> {
+        Ok(Object::new(self, len))
+    }
+    #[inline(always)]
+    fn serialize_struct(self, name: &'static str, len: usize) -> Result<raw::Struct<'a>> {
+        raw::Struct::new(self, name, len)
+    }
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        name: &'static str,
+        _: usize,
+    ) -> Result<Record<'a>> {
+        Ok(Record::new(self.field(name), Some(name)))
     }
 }
-
-macro_rules! compound {
-    ($trait:ident, $($method:ident($($arg:ident: $ty:ty),*)),+) => {
-        impl<C: ser::$trait> ser::$trait for Checked<C> {
-            type Ok = C::Ok;
-            type Error = C::Error;
-            $(fn $method<T: Serialize + ?Sized>(&mut self, $($arg: $ty,)* v: &T) -> Result<(),Self::Error> {
-                self.0.$method($($arg,)* &Checked(v, self.1))
-            })+
-            fn end(self) -> Result<Self::Ok, Self::Error> { self.0.end() }
-        }
-    }
-}
-
-compound!(SerializeSeq, serialize_element());
-compound!(SerializeTuple, serialize_element());
-compound!(SerializeTupleStruct, serialize_field());
-compound!(SerializeTupleVariant, serialize_field());

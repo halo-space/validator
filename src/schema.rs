@@ -4,7 +4,7 @@ mod items;
 mod json;
 mod parser;
 mod path;
-pub(crate) mod serialize;
+mod serialize;
 mod validate;
 mod value;
 

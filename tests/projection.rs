@@ -1,0 +1,194 @@
+use halo::validator::prelude::*;
+use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde_json::{Value as Json, json, value::RawValue};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn schema(fields: Json) -> Schema {
+    Schema::from_json(json!({"fields": fields}).to_string()).unwrap()
+}
+
+#[tokio::test]
+async fn arrays_keep_positions_and_unique_uses_declared_nested_paths() {
+    let s = schema(json!({
+        "rows":{"type":"array","rules":"ids","fields":{
+            "inner":{"fields":{"id":{"type":"uint","rules":"required"}}}
+        }}
+    }));
+    let v = Validator::with_schema(s)
+        .alias("ids", "min=2,unique(inner.id)")
+        .unwrap();
+    let mut data = json!({"rows":[
+        {"inner":{"id":1,"other":"one"}},
+        {"inner":{"id":2,"other":"two"}}
+    ]});
+    v.check_serde(&data).await.unwrap();
+    data["rows"][1]["inner"]["id"] = json!(1);
+    let err = v.check_serde(&data).await.unwrap_err();
+    assert_eq!(err.fields().unwrap()[0].reason(), "unique");
+    data["rows"] = json!([{"inner":{"id":1}},false,{"inner":{"other":true}}]);
+    let err = v.check_serde(&data).await.unwrap_err();
+    let fields = err.fields().unwrap();
+    assert_eq!(
+        fields,
+        v.check_map(&data).await.unwrap_err().fields().unwrap()
+    );
+    assert_eq!(fields[0].namespace().as_str(), "rows[1]");
+    assert_eq!(fields[1].namespace().as_str(), "rows[2].inner.id");
+}
+
+#[tokio::test]
+async fn object_presence_and_length_include_undeclared_members() {
+    let v = Validator::with_schema(schema(json!({
+        "profile":{"rules":"omitempty","fields":{"name":{"rules":"required"}}},
+        "meta":{"rules":"length(exact=2)","fields":{}}
+    })));
+    let data = json!({"profile":{"other":true},"meta":{"x":1,"y":2}});
+    let err = v.check_serde(&data).await.unwrap_err();
+    assert_eq!(err.fields().unwrap().len(), 1);
+    assert_eq!(
+        err.fields().unwrap()[0].namespace().as_str(),
+        "profile.name"
+    );
+}
+
+struct Observe;
+impl Rule for Observe {
+    async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+        let other = field.sibling("rows").unwrap();
+        tokio::task::yield_now().await;
+        let row = other.array_items().unwrap().next().unwrap();
+        Ok(row.len() == Some(2)
+            && row
+                .map_values()
+                .unwrap()
+                .any(|x| x.string().as_deref() == Some("visible")))
+    }
+}
+
+#[tokio::test]
+async fn extensions_and_field_rules_can_still_see_complete_siblings() {
+    let v = Validator::with_schema(schema(json!({
+        "rows":{"type":"array","fields":{"id":{"type":"int"}}},
+        "other":{"rules":"inspect_alias"}
+    })))
+    .rule("inspect", Observe)
+    .unwrap()
+    .alias("inspect_alias", "inspect")
+    .unwrap();
+    v.check_serde(&json!({"rows":[{"id":1,"extra":"visible"}],"other":true}))
+        .await
+        .unwrap();
+    let v = Validator::with_schema(schema(json!({
+        "profile":{"fields":{"name":{"type":"string"}}},
+        "other":{"rules":[{"required_if":{"profile":"2"}}]}
+    })));
+    let data = json!({"profile":{"name":"x","extra":true}});
+    assert_eq!(
+        v.check_serde(&data).await.unwrap_err().fields(),
+        v.check_map(&data).await.unwrap_err().fields()
+    );
+}
+
+struct Count(AtomicUsize);
+impl Serialize for Count {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 0);
+        s.serialize_str("name")
+    }
+}
+
+#[tokio::test]
+async fn both_kept_and_discarded_values_are_serialized_once() {
+    #[derive(Serialize)]
+    struct Data {
+        name: Count,
+        extra: Option<Vec<Count>>,
+    }
+    let data = Data {
+        name: Count(0.into()),
+        extra: Some(vec![Count(0.into())]),
+    };
+    let v = Validator::with_schema(schema(json!({"name":{"rules":"required"}})));
+    v.check_serde(&data).await.unwrap();
+    assert_eq!(data.name.0.load(Ordering::Relaxed), 1);
+    assert_eq!(data.extra.unwrap()[0].0.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn hidden_errors_precede_validation_even_in_fail_fast_mode() {
+    #[derive(Serialize)]
+    struct Data<T> {
+        name: &'static str,
+        rows: Vec<T>,
+    }
+    struct Collision;
+    impl Serialize for Collision {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            let mut m = s.serialize_map(Some(usize::MAX))?;
+            m.serialize_entry(&1u8, "one")?;
+            m.serialize_entry("1", "again")?;
+            m.end()
+        }
+    }
+    let s = schema(json!({"name":{"rules":"required"}}));
+    let v = Validator::with_schema(Config::new().fail_fast(true).bind(s));
+    let raw = RawValue::from_string(r#"{"extra":[{"x":1,"x":2}]}"#.to_owned()).unwrap();
+    for result in [
+        v.check_serde(&Data {
+            name: "",
+            rows: vec![Collision],
+        })
+        .await,
+        v.check_serde(&Data {
+            name: "",
+            rows: vec![raw],
+        })
+        .await,
+        v.check_serde(&Data {
+            name: "",
+            rows: vec![f32::NAN],
+        })
+        .await,
+        v.check_serde(&Data {
+            name: "",
+            rows: vec![f64::NEG_INFINITY],
+        })
+        .await,
+    ] {
+        assert!(
+            matches!(result, Err(Error::InvalidData { .. })),
+            "{result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn variants_wrappers_and_raw_json_follow_the_same_schema() {
+    #[derive(Serialize)]
+    enum Event {
+        Single(Option<String>),
+        Pair(u32, u32),
+        Named { name: String, extra: u8 },
+    }
+    let v = Validator::with_schema(schema(json!({
+        "Single":{"type":"string","rules":"min=3"},
+        "Pair":{"type":"array","rules":"length(exact=3)"},
+        "Named":{"fields":{"name":{"rules":"required"}}}
+    })));
+    for event in [
+        Event::Single(Some("x".into())),
+        Event::Pair(1, 2),
+        Event::Named {
+            name: String::new(),
+            extra: 3,
+        },
+    ] {
+        let data = serde_json::to_value(&event).unwrap();
+        let raw = RawValue::from_string(data.to_string()).unwrap();
+        let expected = v.check_map(&data).await.unwrap_err();
+        assert_eq!(expected.fields().unwrap().len(), 1);
+        for result in [v.check_serde(&event).await, v.check_serde(&raw).await] {
+            assert_eq!(result.unwrap_err().fields(), expected.fields());
+        }
+    }
+}

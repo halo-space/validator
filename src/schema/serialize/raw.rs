@@ -1,80 +1,108 @@
-//! Intercept serde_json's raw struct before its Value serializer drops
-//! duplicate keys. Ordinary maps and fields with this spelling stay ordinary.
-use serde::ser::{Error as _, Serialize, SerializeStruct, Serializer};
+//! Serde JSON transports raw text and arbitrary-precision numbers through
+//! special structs. Ordinary map keys with the same spelling stay ordinary.
+use serde::ser::{Error as _, Serialize, SerializeStruct, SerializeStructVariant, Serializer};
+use serde_json::{Error, Result, Value, value::Serializer as Json};
 
-use super::object::{Fields, Object};
-use super::{Checked, MAX_FRAMES};
+use super::object::{Fields, Record};
+use super::{MAX_FRAMES, Output, Plan};
 use crate::schema::json;
 
-const TOKEN: &str = "$serde_json::private::RawValue";
-
-pub(super) enum Struct<S: Serializer> {
-    Regular(Object<S::SerializeStruct, Fields>),
+pub(super) enum Struct<'a> {
+    Regular(Record<'a>),
     Raw {
-        serializer: S,
-        depth: usize,
-        parsed: Option<serde_json::Value>,
+        output: Output<'a>,
+        parsed: Option<Value>,
+    },
+    Number {
+        output: Output<'a>,
+        inner: <Json as Serializer>::SerializeStruct,
+        keys: Fields,
     },
 }
 
-impl<S: Serializer> Struct<S> {
-    pub(super) fn new(
-        serializer: S,
-        depth: usize,
-        name: &'static str,
-        len: usize,
-    ) -> Result<Self, S::Error> {
-        if name == TOKEN {
-            return Ok(Self::Raw {
-                serializer,
-                depth,
+const RAW: &str = "$serde_json::private::RawValue";
+const NUMBER: &str = "$serde_json::private::Number";
+
+impl<'a> Struct<'a> {
+    #[inline(always)]
+    pub(super) fn new(output: Output<'a>, name: &'static str, len: usize) -> Result<Self> {
+        Ok(match name {
+            RAW => Self::Raw {
+                output,
                 parsed: None,
-            });
-        }
-        Ok(Self::Regular(Object {
-            inner: serializer.serialize_struct(name, len)?,
-            depth,
-            keys: Fields::default(),
-        }))
+            },
+            NUMBER => Self::Number {
+                output,
+                inner: Json.serialize_struct(name, len)?,
+                keys: Fields::default(),
+            },
+            _ => Self::Regular(Record::new(output, None)),
+        })
     }
 }
 
-impl<S: Serializer> SerializeStruct for Struct<S> {
-    type Ok = S::Ok;
-    type Error = S::Error;
+impl SerializeStruct for Struct<'_> {
+    type Ok = Value;
+    type Error = Error;
 
+    #[inline(always)]
     fn serialize_field<T: Serialize + ?Sized>(
         &mut self,
         key: &'static str,
         value: &T,
-    ) -> Result<(), S::Error> {
+    ) -> Result<()> {
         match self {
-            Self::Regular(object) => object.serialize_field(key, value),
-            Self::Raw { depth, parsed, .. } => {
-                if key != TOKEN || parsed.is_some() {
-                    return Err(S::Error::custom("invalid raw JSON wrapper"));
+            Self::Regular(record) => record.serialize_field(key, value),
+            Self::Raw { output, parsed } => {
+                if key != RAW || parsed.is_some() {
+                    return Err(Error::custom("invalid raw JSON wrapper"));
                 }
-                let text =
-                    serde_json::to_value(Checked(value, *depth)).map_err(S::Error::custom)?;
+                let text = Output {
+                    plan: Plan::Full,
+                    ..*output
+                }
+                .write(value)?;
                 let text = text
                     .as_str()
-                    .ok_or_else(|| S::Error::custom("expected raw JSON text"))?;
-                *parsed = Some(
-                    json::parse_with_limit(text, MAX_FRAMES - *depth).map_err(S::Error::custom)?,
-                );
+                    .ok_or_else(|| Error::custom("expected raw JSON text"))?;
+                *parsed = Some(json::parse_with_limit(
+                    text,
+                    MAX_FRAMES - output.depth,
+                    output.plan,
+                )?);
                 Ok(())
+            }
+            Self::Number {
+                output,
+                inner,
+                keys,
+            } => {
+                if !keys.insert(key) {
+                    return Err(Error::custom("duplicate serialized object key"));
+                }
+                let part = Output {
+                    plan: Plan::Full,
+                    ..*output
+                }
+                .write(value)?;
+                inner.serialize_field(key, &part)
             }
         }
     }
 
-    fn end(self) -> Result<Self::Ok, S::Error> {
+    #[inline(always)]
+    fn end(self) -> Result<Value> {
         match self {
-            Self::Regular(object) => object.end(),
-            Self::Raw {
-                serializer, parsed, ..
-            } => parsed
-                .ok_or_else(|| S::Error::custom("missing raw JSON text"))?
-                .serialize(serializer),
+            Self::Regular(record) => record.end(),
+            Self::Raw { parsed, .. } => {
+                parsed.ok_or_else(|| Error::custom("missing raw JSON text"))
+            }
+            Self::Number { inner, keys, .. } => {
+                if keys.is_empty() {
+                    return Err(Error::custom("missing JSON number"));
+                }
+                SerializeStruct::end(inner)
+            }
         }
     }
 }

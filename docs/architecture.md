@@ -125,6 +125,23 @@ A frame remembers the next sibling and array
 index while child rules run. The traversal loop awaits each rule without
 boxing a recursive future for each object.
 
+### Serde input
+
+`check_serde` walks the input once and builds a JSON value containing the
+data needed by the compiled schema. Omitted fields still run their serializer.
+Duplicate keys, depth, finite floats, number ranges and embedded raw JSON
+are checked before any rule runs. A stored map key belongs to the output
+object. Only omitted keys need separate duplicate tracking.
+
+Nested projection preserves array positions and the declared paths used by
+keyed `unique`. Rules that inspect whole objects, such as `omitempty` or
+object length checks, retain those objects. If a scope contains a field-aware
+rule or an extension that might inspect siblings, its declared children
+retain their full values. These decisions include rules reached via aliases.
+The same asynchronous tree handles the result and `check_map` inputs.
+
+### Collection checks
+
 A projected rule such as `unique(id)` reads only its requested keys, one
 object at a time. The keys borrow the input and retain declared numeric
 types. Missing or null values compare as absent, while a malformed key

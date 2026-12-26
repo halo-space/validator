@@ -27,6 +27,13 @@ impl Tree {
         Ok(tree)
     }
 
+    pub(crate) fn convert<T: serde::Serialize + ?Sized>(
+        &self,
+        value: &T,
+    ) -> serde_json::Result<JsonValue> {
+        super::serialize::convert(value, &self.root)
+    }
+
     pub(crate) async fn validate(
         &self,
         context: &Context<'_>,
@@ -56,6 +63,7 @@ pub(super) struct Scope {
     pub(super) fields: Vec<(String, Node)>,
     pub(super) paths: BTreeMap<String, Path>,
     pub(super) items: BTreeMap<String, Path>,
+    pub(super) project_children: bool,
 }
 
 impl Scope {
@@ -69,12 +77,13 @@ impl Scope {
         items: BTreeMap<String, Path>,
     ) -> Result<Self, Error> {
         let mut paths = BTreeMap::new();
+        let mut project_children = true;
         let fields = fields
             .iter()
             .map(|(name, field)| {
                 Ok((
                     name.clone(),
-                    Node::compile(field, fields, registry, &mut paths)?,
+                    Node::compile(field, fields, registry, &mut paths, &mut project_children)?,
                 ))
             })
             .collect::<Result<Vec<_>, Error>>()?;
@@ -83,6 +92,7 @@ impl Scope {
             fields,
             paths,
             items,
+            project_children,
         })
     }
 }
@@ -90,6 +100,7 @@ impl Scope {
 pub(super) struct Node {
     pub(super) ty: Option<Type>,
     pub(super) group: Group,
+    pub(super) project_items: bool,
     pub(super) children: Fields<Scope>,
 }
 
@@ -99,6 +110,7 @@ impl Node {
         siblings: &BTreeMap<String, FieldDef>,
         registry: &Registry,
         paths: &mut BTreeMap<String, Path>,
+        project_children: &mut bool,
     ) -> Result<Self, Error> {
         let item_fields = if field.ty == Some(Type::Array) {
             field.fields.declared()
@@ -106,11 +118,23 @@ impl Node {
             None
         };
         let mut item_paths = BTreeMap::new();
+        let mut project_items = item_fields.is_some();
         let group = Group::compile_with_fields(
             &field.exprs,
             registry,
             item_fields.is_some(),
             |name, signature, params| {
+                // Inspect expanded aliases too. A rule observing a sibling
+                // may read its length or iterate all of its raw values.
+                if signature.requires_fields() || !registry.shared_rule(name) {
+                    *project_children = false;
+                }
+                // Array positions and length survive projection. Only keyed
+                // unique reads fields whose paths the compiler has verified.
+                project_items &= matches!(
+                    name,
+                    "required" | "isdefault" | "length" | "min" | "max" | "range"
+                ) || (name == "unique" && signature.item_fields(params).is_some());
                 ensure_field_target(
                     name,
                     signature,
@@ -132,6 +156,7 @@ impl Node {
         Ok(Self {
             ty: field.ty,
             group,
+            project_items,
             children,
         })
     }

@@ -1,9 +1,9 @@
 //! Normalize a map key once, before serde_json can overwrite an earlier entry.
-//! Checked handles recursion, finite floats and f32 decimal precision.
+//! Keys share the value serializer’s depth and decimal checks.
 use serde::ser::{Error as _, Impossible, Serialize, Serializer};
 use serde_json::{Error, Result};
 
-pub(super) struct Key;
+pub(super) struct Key(pub(super) usize);
 
 fn invalid() -> Error {
     Error::custom("key must be a string")
@@ -47,10 +47,13 @@ impl Serializer for Key {
     }
 
     fn serialize_f32(self, value: f32) -> Result<String> {
-        serde_json::to_string(&value)
+        serde_json::to_string(&super::decimal(value)?)
     }
 
     fn serialize_f64(self, value: f64) -> Result<String> {
+        if !value.is_finite() {
+            return Err(Error::custom("non-finite f64"));
+        }
         serde_json::to_string(&value)
     }
 
@@ -68,7 +71,7 @@ impl Serializer for Key {
         _: &'static str,
         value: &T,
     ) -> Result<String> {
-        value.serialize(self)
+        value.serialize(Self(super::next(self.0)?))
     }
 
     fn serialize_bytes(self, _: &[u8]) -> Result<String> {

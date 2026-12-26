@@ -364,7 +364,8 @@ impl Validator {
         self.validate_data(&tree, value).await
     }
 
-    /// Serializes a value to JSON and validates it against the configured schema.
+    /// Validates a serializable value against the configured schema.
+    /// All input is checked, including fields omitted from the projected JSON.
     /// Non-finite floats and duplicate keys within a serialized object
     /// return [Error::InvalidData]. This includes Serde flattening collisions
     /// and duplicates in embedded JSON from serde_json's `RawValue`.
@@ -373,10 +374,9 @@ impl Validator {
         T: serde::Serialize + Sync + ?Sized,
     {
         let tree = self.schema_tree()?;
-        let data =
-            crate::schema::serialize::convert(value).map_err(|error| Error::InvalidData {
-                reason: error.to_string(),
-            })?;
+        let data = tree.convert(value).map_err(|error| Error::InvalidData {
+            reason: error.to_string(),
+        })?;
         self.validate_data(&tree, &data).await
     }
 

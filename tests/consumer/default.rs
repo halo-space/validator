@@ -27,3 +27,29 @@ fn ordinary_json_numbers_keep_their_accessors() {
     );
     assert_eq!(json!(0.5).number(), Some(Number::Float(0.5)));
 }
+
+#[tokio::test]
+async fn ignored_integers_keep_the_consumers_json_range() {
+    use halo::validator::prelude::*;
+    #[derive(serde::Serialize)]
+    struct Data {
+        name: &'static str,
+        extra: u128,
+    }
+    let schema = Schema::from_json(r#"{"fields":{"name":{"rules":"required"}}}"#).unwrap();
+    let v = Validator::with_schema(schema);
+    v.check_serde(&Data {
+        name: "ok",
+        extra: u64::MAX.into(),
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        v.check_serde(&Data {
+            name: "ok",
+            extra: u128::MAX
+        })
+        .await,
+        Err(Error::InvalidData { .. })
+    ));
+}

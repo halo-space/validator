@@ -77,6 +77,14 @@ impl Registry {
         self.values.get(name).or_else(|| self.shared?.get(name))
     }
 
+    // Extensions can inspect siblings even without a field-aware signature.
+    pub(crate) fn shared_rule(&self, name: &str) -> bool {
+        matches!(
+            self.shared.and_then(|rules| rules.get(name)),
+            Some(Entry::Rule(_))
+        )
+    }
+
     fn contains(&self, name: &str) -> bool {
         CONTROL_NAMES.contains(&name) || self.get(name).is_some()
     }

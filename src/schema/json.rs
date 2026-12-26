@@ -1,22 +1,28 @@
+use super::serialize::Plan;
 use serde::de::{Deserialize, DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Deserializer, Map, Value};
+use std::collections::HashSet;
 use std::fmt;
 
 pub(super) fn parse(input: &str) -> serde_json::Result<Value> {
-    parse_with_limit(input, usize::MAX)
+    parse_with_limit(input, usize::MAX, Plan::Full)
 }
 
-pub(super) fn parse_with_limit(input: &str, remaining: usize) -> serde_json::Result<Value> {
+pub(super) fn parse_with_limit(
+    input: &str,
+    remaining: usize,
+    plan: Plan<'_>,
+) -> serde_json::Result<Value> {
     let mut parser = Deserializer::from_str(input);
-    let value = Strict(remaining).deserialize(&mut parser)?;
+    let value = Strict(remaining, plan).deserialize(&mut parser)?;
     parser.end()?;
     Ok(value)
 }
 
 // Check keys before materializing each object. A Value alone loses duplicates.
-struct Strict(usize);
+struct Strict<'a>(usize, Plan<'a>);
 
-impl<'de> DeserializeSeed<'de> for Strict {
+impl<'de> DeserializeSeed<'de> for Strict<'_> {
     type Value = Value;
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
         if self.0 == 0 {
@@ -26,7 +32,7 @@ impl<'de> DeserializeSeed<'de> for Strict {
     }
 }
 
-impl<'de> Visitor<'de> for Strict {
+impl<'de> Visitor<'de> for Strict<'_> {
     type Value = Value;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -40,7 +46,7 @@ impl<'de> Visitor<'de> for Strict {
         Ok(v.into())
     }
     fn visit_str<E>(self, v: &str) -> Result<Value, E> {
-        Ok(v.into())
+        Ok(if self.1.keep() { v.into() } else { Value::Null })
     }
     fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
         Ok(v.into())
@@ -54,25 +60,35 @@ impl<'de> Visitor<'de> for Strict {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut values = Vec::new();
-        while let Some(value) = seq.next_element_seed(Strict(self.0 - 1))? {
-            values.push(value);
+        let item = self.1.item();
+        while let Some(value) = seq.next_element_seed(Strict(self.0 - 1, item))? {
+            if item.keep() {
+                values.push(value);
+            }
         }
         Ok(Value::Array(values))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut values = Map::new();
+        let mut discarded = HashSet::new();
         while let Some(key) = map.next_key_seed(Key)? {
             let Some(key) = key else {
                 let text = map.next_value::<String>()?;
                 return text.parse().map(Value::Number).map_err(A::Error::custom);
             };
-            if values.contains_key(&key) {
+            let plan = self.1.field(&key);
+            if values.contains_key(&key) || discarded.contains(&key) {
                 return Err(A::Error::custom(format!(
                     "duplicate JSON object key '{key}'"
                 )));
             }
-            values.insert(key, map.next_value_seed(Strict(self.0 - 1))?);
+            let value = map.next_value_seed(Strict(self.0 - 1, plan))?;
+            if plan.keep() {
+                values.insert(key, value);
+            } else {
+                discarded.insert(key);
+            }
         }
         Ok(Value::Object(values))
     }
