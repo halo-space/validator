@@ -106,7 +106,9 @@ empty configuration and does not allow `exact` together with `min` or `max`;
 
 Choice rules dispatch by field type for strings, `int` values, and `uint` values.
 URL and URI rules use structured parsers. `hostname` follows RFC952, while
-`hostname_rfc1123` permits a leading digit and `fqdn` requires a non-numeric TLD.
+`hostname_rfc1123` permits a leading digit. `fqdn` requires at least two
+labels and a final label starting with a letter. Labels cannot start or end
+with a hyphen. A single trailing root dot is allowed.
 `port` and the port in `hostname_port` require ASCII digits with a value from
 1 through 65535. CIDR prefix lengths also require ASCII digits. Leading zeros
 are allowed, but `+80` and `10.0.0.0/+8` fail. The `uri` rule rejects raw
@@ -116,3 +118,12 @@ whitespace and control characters anywhere, including the fragment after
 `cidr` accepts IPv4 or IPv6 address-prefix notation, while `cidrv4` additionally
 requires a canonical network address. `mac` accepts 6-, 8-, and 20-octet link
 addresses, and lowercase `uuid4` / `uuid5` check both version and RFC variant.
+
+### Cron expressions
+
+`cron` checks syntax and field bounds without predicting calendar occurrences.
+
+- Five fields specify minute (0–59), hour (0–23), day of month (1–31), month (1–12) and weekday (0–7). Six fields prepend seconds (0–59). Seven fields also append a year (1970–9999).
+- Use `*`, lists, ascending ranges, positive steps and case-insensitive three-letter month and weekday names. For example, `*/15 9-17 * JAN,MAR MON-FRI`.
+- Both day fields accept `?`. Day of month also supports forms such as `L`, `L-2`, `LW` and `15W`. Weekday accepts forms such as `L`, `6L` and `MON#2`, with an occurrence from 1 to 5.
+- Presets include `@annually`, `@yearly`, `@monthly`, `@weekly`, `@daily`, `@hourly` and `@reboot`. Use a positive duration such as `@every 1h30m` with units `ns`, `us`, `µs`, `ms`, `s`, `m` or `h`.

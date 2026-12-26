@@ -121,3 +121,18 @@ async fn json_number_families_and_composite_keys_remain_exact() {
         Err(Error::InvalidData { .. })
     ));
 }
+
+#[tokio::test]
+async fn arbitrary_precision_rejects_overflow_inside_unselected_arrays() {
+    let v = Validator::with_schema(Schema::from_json(r#"{"fields":{}}"#).unwrap());
+    for n in ["1e400", "340282366920938463463374607431768211456"] {
+        let value: Json = serde_json::from_str(&format!(r#"{{"ignored":[{{"n":{n}}}]}}"#)).unwrap();
+        assert!(matches!(
+            v.check_serde(&value).await,
+            Err(Error::InvalidData { .. })
+        ));
+    }
+    v.check_serde(&json!({"ignored":[u128::MAX, i128::MIN]}))
+        .await
+        .unwrap();
+}

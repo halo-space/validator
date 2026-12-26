@@ -46,19 +46,10 @@ fn valid_hostname(value: &str) -> bool {
 
 fn valid_fqdn(value: &str) -> bool {
     let value = value.strip_suffix('.').unwrap_or(value);
-    if value.is_empty() || !value.contains('.') {
+    let Some((_, tld)) = value.rsplit_once('.') else {
         return false;
-    }
-
-    let mut labels = value.split('.').peekable();
-    while let Some(label) = labels.next() {
-        let last = labels.peek().is_none();
-        if !is_fqdn_label(label, last) {
-            return false;
-        }
-    }
-
-    true
+    };
+    tld.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && valid_hostname(value)
 }
 
 fn is_label(value: &str) -> bool {
@@ -66,22 +57,6 @@ fn is_label(value: &str) -> bool {
         && value.len() <= 63
         && !value.starts_with('-')
         && !value.ends_with('-')
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-}
-
-fn is_fqdn_label(value: &str, tld: bool) -> bool {
-    let Some(first) = value.bytes().next() else {
-        return false;
-    };
-
-    value.len() <= 63
-        && if tld {
-            first.is_ascii_alphabetic()
-        } else {
-            first.is_ascii_alphanumeric()
-        }
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')

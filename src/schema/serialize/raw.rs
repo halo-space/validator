@@ -65,7 +65,7 @@ impl SerializeStruct for Struct<'_> {
                 let text = text
                     .as_str()
                     .ok_or_else(|| Error::custom("expected raw JSON text"))?;
-                *parsed = Some(json::parse_with_limit(
+                *parsed = Some(json::parse_with_limit::<true>(
                     text,
                     MAX_FRAMES - output.depth,
                     output.plan,
@@ -101,7 +101,7 @@ impl SerializeStruct for Struct<'_> {
                 if keys.is_empty() {
                     return Err(Error::custom("missing JSON number"));
                 }
-                SerializeStruct::end(inner)
+                json::checked_number(SerializeStruct::end(inner)?)
             }
         }
     }

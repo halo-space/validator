@@ -793,3 +793,64 @@ async fn derived_specs_share_only_literals_between_validators() {
         (0, 4)
     );
 }
+
+#[tokio::test]
+async fn dynamic_schema_preflights_actual_kinds_before_short_circuiting() {
+    for (rule, input) in [
+        ("omitempty,unique", json!("")),
+        ("required|eq=oops", json!(1)),
+        ("omitempty,oneof(1,bad)", json!(0)),
+        ("required|broken", json!(1)),
+    ] {
+        let schema = Schema::from_json(
+            json!({"fields":{"rows":{"type":"array","fields":{
+                "x":{"rules":rule}
+            }}}})
+            .to_string(),
+        )
+        .unwrap();
+        let v = Validator::with_schema(schema)
+            .alias("broken", "eq=oops")
+            .unwrap();
+        v.prepare().unwrap();
+        let data = json!({"rows":[{},{"x":null},{"x":input}]});
+        for result in [v.check_map(&data).await, v.check_serde(&data).await] {
+            assert!(
+                matches!(result, Err(Error::InvalidRuleExpression { .. })),
+                "{rule}: {result:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn dynamic_schema_keeps_each_rows_kind_and_checks_condition_targets() {
+    let schema = Schema::from_json(
+        r#"{"fields":{"rows":{"type":"array","fields":{
+        "x":{"rules":"omitempty,eq=bad"}
+    }}}}"#,
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    let ok = json!({"rows":[{},{"x":null},{"x":"bad"}]});
+    v.check_map(&ok).await.unwrap();
+    let mixed = json!({"rows":[{"x":"bad"},{"x":0}]});
+    assert!(matches!(
+        v.check_serde(&mixed).await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    v.check_serde(&ok).await.unwrap();
+
+    let schema = Schema::from_json(
+        r#"{"fields":{"flag":{},"name":{
+        "type":"string","rules":"omitempty,required_if(flag=oops)"
+    }}}"#,
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    v.check_map(&json!({"flag":"oops"})).await.unwrap();
+    assert!(matches!(
+        v.check_map(&json!({"flag":true})).await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+}

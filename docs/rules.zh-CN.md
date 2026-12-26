@@ -74,7 +74,16 @@ unique(email,profile.id)
 Equality 规则比较字符串内容，不比较长度。`length` 不允许空参数，也不允许 `exact` 与 `min` / `max` 混用；`length` 和 `range` 会在参数预检阶段拒绝倒置边界。
 
 Choice 类规则会根据字段类型分派，当前支持字符串、有符号整数和无符号整数。
-URL 和 URI 使用结构化解析器；`hostname` 遵循 RFC952，`hostname_rfc1123` 允许数字开头，`fqdn` 要求非数字顶级域名。
+URL 和 URI 使用结构化解析器。`hostname` 遵循 RFC952，`hostname_rfc1123` 允许数字开头。`fqdn` 至少包含两段，最后一段以字母开头。各段均不能以连字符开头或结尾，末尾可以有一个根域点。`api.example.com.` 可以通过，`example-.com` 会失败。
 `port` 和 `hostname_port` 中的端口只能使用 ASCII 数字，取值范围为 1 到 65535。CIDR 前缀长度也只能使用 ASCII 数字。允许前导零，`+80` 和 `10.0.0.0/+8` 会校验失败。`uri` 拒绝原始空白字符和控制字符，包括 `#` 之后的片段。空格请使用 `%20` 编码。
 
 `cidr` 接受 IPv4 或 IPv6 address-prefix，`cidrv4` 额外要求 canonical network address。`mac` 支持 6、8、20 octet 链路层地址，`uuid4` / `uuid5` 的小写规则同时检查 version 和 RFC variant。
+
+### Cron 表达式
+
+`cron` 检查语法和各字段的取值范围，不推算实际执行日期。
+
+- 五段依次为分钟（0–59）、小时（0–23）、日（1–31）、月（1–12）、星期（0–7）。六段在最前面加秒（0–59），七段再在最后加年份（1970–9999）。
+- 支持 `*`、逗号列表、升序范围、正整数步长和不区分大小写的英文月份及星期缩写。例如 `*/15 9-17 * JAN,MAR MON-FRI`。
+- 日和星期支持 `?`。日还支持 `L`、`L-2`、`LW`、`15W` 等写法，星期支持 `L`、`6L`、`MON#2` 等写法，`#` 后的序号为 1–5。
+- 支持 `@annually`、`@yearly`、`@monthly`、`@weekly`、`@daily`、`@hourly`、`@reboot` 及 `@every 1h30m` 等正时长。时长单位支持 `ns`、`us`、`µs`、`ms`、`s`、`m`、`h`。

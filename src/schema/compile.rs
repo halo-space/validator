@@ -100,6 +100,7 @@ impl Scope {
 pub(super) struct Node {
     pub(super) ty: Option<Type>,
     pub(super) group: Group,
+    pub(super) dynamic_targets: bool,
     pub(super) project_items: bool,
     pub(super) children: Fields<Scope>,
 }
@@ -118,6 +119,7 @@ impl Node {
             None
         };
         let mut item_paths = BTreeMap::new();
+        let mut dynamic_targets = false;
         let mut project_items = item_fields.is_some();
         let group = Group::compile_with_fields(
             &field.exprs,
@@ -135,7 +137,7 @@ impl Node {
                     name,
                     "required" | "isdefault" | "length" | "min" | "max" | "range"
                 ) || (name == "unique" && signature.item_fields(params).is_some());
-                ensure_field_target(
+                dynamic_targets |= bind_targets(
                     name,
                     signature,
                     params,
@@ -143,7 +145,8 @@ impl Node {
                     item_fields,
                     paths,
                     &mut item_paths,
-                )
+                )?;
+                Ok(())
             },
         )?;
         let children = match &field.fields {
@@ -156,13 +159,15 @@ impl Node {
         Ok(Self {
             ty: field.ty,
             group,
+            dynamic_targets,
             project_items,
             children,
         })
     }
 }
 
-fn ensure_field_target(
+// Return whether a referenced sibling needs its runtime kind for preflight.
+fn bind_targets(
     name: &str,
     signature: &Signature,
     params: &Params,
@@ -170,7 +175,8 @@ fn ensure_field_target(
     item_fields: Option<&BTreeMap<String, FieldDef>>,
     paths: &mut BTreeMap<String, Path>,
     item_paths: &mut BTreeMap<String, Path>,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
+    let mut dynamic = false;
     if signature.requires_fields() {
         let targets = signature.field_targets(params);
         if targets.is_empty() {
@@ -184,8 +190,11 @@ fn ensure_field_target(
         for target in targets {
             if path_target == Some(target) {
                 let path = Path::compile(name, target, fields)?;
+                dynamic |= path.ty.is_none();
                 paths.entry(target.to_owned()).or_insert(path);
-            } else if !fields.contains_key(target) {
+            } else if let Some(field) = fields.get(target) {
+                dynamic |= field.ty.is_none();
+            } else {
                 return Err(invalid(format!(
                     "field rule '{}' references undeclared field '{}'",
                     name, target
@@ -213,7 +222,7 @@ fn ensure_field_target(
         }
     }
 
-    Ok(())
+    Ok(dynamic)
 }
 
 pub(super) struct Path {

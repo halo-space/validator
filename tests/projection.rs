@@ -192,3 +192,47 @@ async fn variants_wrappers_and_raw_json_follow_the_same_schema() {
         }
     }
 }
+
+#[tokio::test]
+async fn projected_numbers_are_checked_before_rules_even_in_raw_json() {
+    let discarded = Validator::with_schema(schema(json!({"name":{"rules":"required"}})));
+    let early = Validator::with_schema(
+        Config::new()
+            .fail_fast(true)
+            .bind(schema(json!({"a":{"rules":"required"},"z":{}}))),
+    );
+    for number in [
+        "1e400",
+        "-1e400",
+        "340282366920938463463374607431768211456",
+        "-170141183460469231731687303715884105729",
+    ] {
+        let text = format!(r#"{{"name":"ok","z":{number}}}"#);
+        let data: Json = serde_json::from_str(&text).unwrap();
+        let raw = RawValue::from_string(text).unwrap();
+        let nested =
+            RawValue::from_string(format!(r#"{{"name":"ok","extra":[{{"n":{number}}}]}}"#))
+                .unwrap();
+        assert!(matches!(
+            discarded.check_serde(&nested).await,
+            Err(Error::InvalidData { .. })
+        ));
+        for v in [&discarded, &early] {
+            for result in [v.check_serde(&data).await, v.check_serde(&raw).await] {
+                assert!(
+                    matches!(result, Err(Error::InvalidData { .. })),
+                    "{number}: {result:?}"
+                );
+            }
+        }
+    }
+    for number in [
+        i128::MIN.to_string(),
+        u128::MAX.to_string(),
+        "1.25e200".into(),
+    ] {
+        let text = format!(r#"{{"name":"ok","extra":[{{"n":{number}}}]}}"#);
+        let raw = RawValue::from_string(text).unwrap();
+        discarded.check_serde(&raw).await.unwrap();
+    }
+}

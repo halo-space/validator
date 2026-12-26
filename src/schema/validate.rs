@@ -61,6 +61,14 @@ impl<'a> Frame<'a> {
 
             let children = raw.zip(field.children.declared());
             if !field.group.is_empty() {
+                // Compilation only sees Kind::Option for untyped inputs.
+                // Check the complete group before an alias or control rule
+                // can short-circuit validation of this particular row.
+                if field.dynamic_targets || (field.ty.is_none() && raw.is_some()) {
+                    field
+                        .group
+                        .validate_with_fields(target, &value, context, access)?;
+                }
                 let flow = if let Some((JsonValue::Array(values), scope)) = children {
                     let items = Collection::new(values, scope);
                     field

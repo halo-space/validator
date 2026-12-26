@@ -248,3 +248,73 @@ async fn extended_format_rules_fail() {
         assert_eq!(fields[0].rule(), rule);
     }
 }
+
+#[tokio::test]
+async fn cron_checks_field_ranges_lists_steps_and_names() {
+    let v = Validator::new();
+    for text in [
+        "99 88 77 66 55",
+        "aa bb cc dd ee",
+        "60 * * * *",
+        "0 24 * * *",
+        "0 0 0 * *",
+        "0 0 32 * *",
+        "0 0 * 13 *",
+        "0 0 * * 8",
+        "*/0 * * * *",
+        "1,,3 * * * *",
+        "10-5 * * * *",
+        "0 0 1 xyz mon",
+        "0 0 1 JAN FRI#6",
+        "0 0 * * MON#0",
+        "0 0 * * MON#1,FRI#2",
+        "0 0 32W * *",
+        "0 0 L-31 * *",
+        "0 0 * * */",
+        "? 0 * * *",
+        "60 0 0 * * *",
+        "0 0 0 * * * 10000",
+        "0 0 * *",
+        "0 0 * * * * * *",
+        "@every 1x",
+        "@every 0s",
+        "@every 1m0",
+        "0 0 L- * *",
+        "0 0 * * 8L",
+        "0 0 * * MÖN",
+        "0 0 * * MON#",
+        "@daily extra",
+        "+1 * * * *",
+        "0 0 * * *\n",
+    ] {
+        assert!(
+            matches!(v.value(&text, "cron").await, Err(Error::Failed(_))),
+            "{text:?}"
+        );
+    }
+    for text in [
+        "* * * * *",
+        "59 23 31 12 7",
+        "0,15,30,45  9-17 * JAN,MAR MON-FRI",
+        "*/5 0 1-31/2 jan-dec 0,6",
+        "0 0 12 ? * WED",
+        "0 30 8 L * ? 2026",
+        "0 0 12 ? * MON#2",
+        "0 0 12 ? * 6L",
+        "0 0 LW * *",
+        "0 0 15W * *",
+        "0 0 L-2 * *",
+        "0 0 * * SUN-SAT",
+        "0 0 * * MON-SUN",
+        "0 0 0 ? * FRI 2026-2030/2",
+        "@every 1h0m",
+        "@reboot",
+        "@daily",
+        "@every 1h30m",
+        "@every 10µs",
+    ] {
+        v.value(&text, "cron")
+            .await
+            .unwrap_or_else(|e| panic!("{text:?}: {e}"));
+    }
+}

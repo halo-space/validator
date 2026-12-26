@@ -1,28 +1,38 @@
 use super::serialize::Plan;
+use crate::Value as _;
 use serde::de::{Deserialize, DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Deserializer, Map, Value};
 use std::collections::HashSet;
 use std::fmt;
 
 pub(super) fn parse(input: &str) -> serde_json::Result<Value> {
-    parse_with_limit(input, usize::MAX, Plan::Full)
+    parse_with_limit::<false>(input, usize::MAX, Plan::Full)
 }
 
-pub(super) fn parse_with_limit(
+// Schema numbers become rule parameters. Only serialized data uses
+// the validator's input range, including numbers outside the projection.
+pub(super) fn checked_number<E: Error>(value: Value) -> Result<Value, E> {
+    if let Some(crate::Error::InvalidData { reason }) = value.__input_error() {
+        return Err(E::custom(reason));
+    }
+    Ok(value)
+}
+
+pub(super) fn parse_with_limit<const INPUT: bool>(
     input: &str,
     remaining: usize,
     plan: Plan<'_>,
 ) -> serde_json::Result<Value> {
     let mut parser = Deserializer::from_str(input);
-    let value = Strict(remaining, plan).deserialize(&mut parser)?;
+    let value = Strict::<INPUT>(remaining, plan).deserialize(&mut parser)?;
     parser.end()?;
     Ok(value)
 }
 
 // Check keys before materializing each object. A Value alone loses duplicates.
-struct Strict<'a>(usize, Plan<'a>);
+struct Strict<'a, const INPUT: bool>(usize, Plan<'a>);
 
-impl<'de> DeserializeSeed<'de> for Strict<'_> {
+impl<'de, const INPUT: bool> DeserializeSeed<'de> for Strict<'_, INPUT> {
     type Value = Value;
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
         if self.0 == 0 {
@@ -32,7 +42,7 @@ impl<'de> DeserializeSeed<'de> for Strict<'_> {
     }
 }
 
-impl<'de> Visitor<'de> for Strict<'_> {
+impl<'de, const INPUT: bool> Visitor<'de> for Strict<'_, INPUT> {
     type Value = Value;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -61,7 +71,7 @@ impl<'de> Visitor<'de> for Strict<'_> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut values = Vec::new();
         let item = self.1.item();
-        while let Some(value) = seq.next_element_seed(Strict(self.0 - 1, item))? {
+        while let Some(value) = seq.next_element_seed(Self(self.0 - 1, item))? {
             if item.keep() {
                 values.push(value);
             }
@@ -75,7 +85,12 @@ impl<'de> Visitor<'de> for Strict<'_> {
         while let Some(key) = map.next_key_seed(Key)? {
             let Some(key) = key else {
                 let text = map.next_value::<String>()?;
-                return text.parse().map(Value::Number).map_err(A::Error::custom);
+                let value = Value::Number(text.parse().map_err(A::Error::custom)?);
+                return if INPUT {
+                    checked_number(value)
+                } else {
+                    Ok(value)
+                };
             };
             let plan = self.1.field(&key);
             if values.contains_key(&key) || discarded.contains(&key) {
@@ -83,7 +98,7 @@ impl<'de> Visitor<'de> for Strict<'_> {
                     "duplicate JSON object key '{key}'"
                 )));
             }
-            let value = map.next_value_seed(Strict(self.0 - 1, plan))?;
+            let value = map.next_value_seed(Self(self.0 - 1, plan))?;
             if plan.keep() {
                 values.insert(key, value);
             } else {

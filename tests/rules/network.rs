@@ -375,3 +375,24 @@ async fn url_rules_reject_controls_before_parser_normalization() {
             .unwrap();
     }
 }
+
+#[tokio::test]
+async fn fqdn_rejects_hyphens_at_either_label_boundary() {
+    let v = Validator::new();
+    for name in [
+        "example-.com",
+        "example.com-",
+        "api.bad-.com.",
+        "-bad.com",
+        "a.-net",
+        "a..com",
+    ] {
+        assert!(
+            matches!(v.value(&name, "fqdn").await, Err(Error::Failed(_))),
+            "{name}"
+        );
+    }
+    for name in ["1-a.test-site.", "api.example.com", "a.xn--p1ai"] {
+        v.value(&name, "fqdn").await.unwrap();
+    }
+}
