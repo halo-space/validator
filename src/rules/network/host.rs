@@ -1,3 +1,4 @@
+use crate::rules::domain;
 use crate::{Field, Rule};
 
 #[derive(Debug)]
@@ -29,19 +30,11 @@ fn valid_rfc952(value: &str) -> bool {
         .bytes()
         .next()
         .is_some_and(|byte| byte.is_ascii_alphabetic())
-        && valid_hostname(value)
+        && domain::valid(value)
 }
 
 pub(super) fn valid_rfc1123(value: &str) -> bool {
-    valid_hostname(value)
-}
-
-fn valid_hostname(value: &str) -> bool {
-    if value.is_empty() || value.starts_with('.') || value.ends_with('.') {
-        return false;
-    }
-
-    value.split('.').all(is_label)
+    domain::valid(value)
 }
 
 fn valid_fqdn(value: &str) -> bool {
@@ -49,15 +42,5 @@ fn valid_fqdn(value: &str) -> bool {
     let Some((_, tld)) = value.rsplit_once('.') else {
         return false;
     };
-    tld.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && valid_hostname(value)
-}
-
-fn is_label(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 63
-        && !value.starts_with('-')
-        && !value.ends_with('-')
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    tld.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && domain::valid(value)
 }

@@ -690,3 +690,43 @@ fields:
         );
     }
 }
+
+#[cfg(all(feature = "format", feature = "network"))]
+#[tokio::test]
+async fn format_boundaries_match_across_derive_map_and_serde() {
+    #[derive(Validate, Serialize)]
+    struct Input {
+        #[validate(datetime)]
+        date: String,
+        #[validate(email)]
+        email: String,
+        #[validate(fqdn)]
+        host: String,
+        #[validate(ulid)]
+        id: String,
+    }
+    let schema = Schema::from_json(
+        json!({"fields":{
+            "date":{"rules":"datetime"}, "email":{"rules":"email"},
+            "host":{"rules":"fqdn"}, "id":{"rules":"ulid"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    let input = Input {
+        date: "2024-02-01T12:34:60Z".into(),
+        email: "hello@a~b.org".into(),
+        host: vec!["a".repeat(63); 4].join("."),
+        id: "80000000000000000000000000".into(),
+    };
+    for result in [
+        v.validate(&input).await,
+        v.check_map(&json!(input)).await,
+        v.check_serde(&input).await,
+    ] {
+        let fields = result.unwrap_err().into_fields().unwrap();
+        let rules: Vec<_> = fields.iter().map(|e| e.rule()).collect();
+        assert_eq!(rules, ["datetime", "email", "fqdn", "ulid"]);
+    }
+}

@@ -201,3 +201,42 @@ fields:
     let errors = v.check_map(&data).await.unwrap_err().into_fields().unwrap();
     assert_eq!(errors[0].rule(), "unique");
 }
+
+#[tokio::test]
+async fn wide_scopes_resume_at_the_next_unvisited_field() {
+    let mut fields = json!({});
+    let mut data = json!({});
+    let mut expected = Vec::new();
+    for i in 0..256 {
+        let name = format!("f{i:03}");
+        match i % 4 {
+            0 => {
+                fields[&name] = json!({"type":"array","fields":{"id":{"rules":"required"}}});
+                data[&name] = json!([{"id":1}, {}]);
+                expected.push(format!("{name}[1].id"));
+            }
+            1 => {
+                fields[&name] = json!({"type":"array","fields":{}});
+                data[&name] = json!([]);
+            }
+            2 => {
+                fields[&name] = json!({"fields":{"n":{"rules":"required"}}});
+                data[&name] = json!({});
+                expected.push(format!("{name}.n"));
+            }
+            _ => {
+                fields[&name] = json!({"rules":"required"});
+                expected.push(name);
+            }
+        }
+    }
+    let schema = Schema::from_json(json!({"fields":fields}).to_string()).unwrap();
+    for fast in [false, true] {
+        let v = Validator::with_schema(Config::new().fail_fast(fast).bind(schema.clone()));
+        for result in [v.check_map(&data).await, v.check_serde(&data).await] {
+            let errors = result.unwrap_err().into_fields().unwrap();
+            let actual: Vec<_> = errors.iter().map(|e| e.namespace().as_str()).collect();
+            assert_eq!(actual, if fast { &expected[..1] } else { &expected[..] });
+        }
+    }
+}

@@ -1,0 +1,17 @@
+error: duplicate field parameter 'name'
+ --> tests/ui/field_duplicate.rs:6:41
+  |
+6 |     #[validate(field(name = "ne_field", name = "eq_field", target = "left"))]
+  |                                         ^^^^
+
+error: duplicate field parameter 'param'
+  --> tests/ui/field_duplicate.rs:13:58
+   |
+13 |     #[validate(field(name = "eq_field", param = "other", param = "compare", target = "left"))]
+   |                                                          ^^^^^
+
+error: duplicate field parameter 'target'
+  --> tests/ui/field_duplicate.rs:21:62
+   |
+21 |     #[validate(field(name = "eq_field", target = "password", target = "hint"))]
+   |                                                              ^^^^^^

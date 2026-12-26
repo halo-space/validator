@@ -49,9 +49,13 @@ impl<'a> Row<'a> {
         }
     }
 
-    pub(super) fn fields(&self) -> impl Iterator<Item = (&'a str, &'a Node, Field<'a>)> {
+    // Slice before mapping so resuming a parent never looks up earlier siblings again.
+    pub(super) fn fields(
+        &self,
+        from: usize,
+    ) -> impl Iterator<Item = (&'a str, &'a Node, Field<'a>)> {
         let object = self.object.expect("loaded row");
-        self.scope.fields.iter().map(move |(name, field)| {
+        self.scope.fields[from..].iter().map(move |(name, field)| {
             (name.as_str(), field, Field::new(object.get(name), field.ty))
         })
     }

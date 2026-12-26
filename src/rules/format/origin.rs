@@ -1,5 +1,6 @@
 use std::net::Ipv6Addr;
 
+use crate::rules::domain;
 use crate::{Field, Rule};
 
 #[derive(Debug)]
@@ -39,25 +40,9 @@ fn valid(value: &str) -> bool {
 
     // IPv4 also satisfies the existing unbracketed hostname grammar.
     match authority.split_once(':') {
-        Some((host, port)) => valid_hostname(host) && valid_port(port),
-        None => valid_hostname(authority),
+        Some((host, port)) => domain::valid(host) && valid_port(port),
+        None => domain::valid(authority),
     }
-}
-
-fn valid_hostname(host: &str) -> bool {
-    if host.is_empty() || host.len() > 253 || host.starts_with('.') || host.ends_with('.') {
-        return false;
-    }
-
-    host.split('.').all(|label| {
-        !label.is_empty()
-            && label.len() <= 63
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    })
 }
 
 fn valid_port(port: &str) -> bool {

@@ -75,7 +75,7 @@ struct Settings {
 
 ### 升级到 0.5.17
 
-- 自定义跨字段规则使用 `Signature::field("other")` 时，写 `#[validate(field(name = "same", param = "other", target = "left"))]`。目标字段无需额外注解。目标路径拼错会在编译时报告。
+- 自定义跨字段规则使用 `Signature::field("other")` 时，写 `#[validate(field(name = "same", param = "other", target = "left"))]`。目标字段无需额外注解。目标路径拼错会在编译时报告。从 `0.5.21` 起，同一个 `field(...)` 中重复指定 `name`、`param` 或 `target` 也会产生编译错误，编译器会标出重复的参数。
 - 对 `Vec<serde_json::Value>` 等动态集合，`dive` 在每个选中元素执行规则前检查该元素的全部直接规则参数。例如 `dive(omitempty, eq = "oops")` 遇到整数 `0` 时返回 `Error::InvalidRuleExpression`。Map 的键和值分别预检。
 - `oneofci` 和 `noneofci` 对整数与 `oneof` 和 `noneof` 使用相同的精确比较。整数候选列表中出现 `nope` 等非法参数时会返回配置错误。字符串仍按 Unicode 小写形式比较。
 

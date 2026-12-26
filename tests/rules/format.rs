@@ -110,3 +110,49 @@ async fn email_rejects_controls_and_unquoted_local_separators() {
         v.value(&input, "email").await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn email_tilde_is_only_allowed_in_the_local_part() {
+    let v = Validator::new();
+    v.value(&"a~b@example.org", "email").await.unwrap();
+    for input in ["a@a~b.org", "a@ab.o~rg", "a@例~子.中国"] {
+        assert!(
+            matches!(v.value(&input, "email").await, Err(Error::Failed(_))),
+            "{input}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn datetime_checks_leap_seconds_at_the_corresponding_utc_instant() {
+    let v = Validator::new();
+    for date in [
+        "1972-06-30T23:59:60Z",
+        "1985-07-01T05:29:60.123+05:30",
+        "2015-06-30T20:29:60-03:30",
+        "2016-12-31T23:59:60.0-00:00",
+        "2016-12-31T00:00:60-23:59",
+        "2017-01-01T23:58:60+23:59",
+        "2017-01-01T07:59:60+08:00",
+        "2024-02-29T12:34:59.1Z",
+    ] {
+        assert!(v.value(&date, "datetime").await.is_ok(), "{date}");
+    }
+    for date in [
+        "2024-02-01T12:34:60Z",
+        "2016-12-31T23:58:60Z",
+        "2016-12-31T23:59:60+08:00",
+        "2017-01-01T00:59:60-01:00",
+        "2017-01-01T07:59:60+08:01",
+        "2016-12-31T23:59:61Z",
+        "2016-06-30T23:59:60Z",
+        "2017-12-31T23:59:60Z",
+        "1972-01-01T00:59:60+01:00",
+        "0001-01-01T00:59:60+01:00",
+    ] {
+        assert!(
+            matches!(v.value(&date, "datetime").await, Err(Error::Failed(_))),
+            "{date}"
+        );
+    }
+}

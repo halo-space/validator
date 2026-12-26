@@ -94,4 +94,21 @@ async fn main() {
             v.check_map(black_box(&unique)).await.unwrap()
         );
     }
+    // Each child forces the parent cursor to resume at the next sibling.
+    for width in [64, 256, 1024, 2048] {
+        let mut fields = json!({});
+        let mut object = json!({});
+        for i in 0..width {
+            let key = format!("f{i:04}");
+            fields[&key] = json!({"fields":{"n":{"type":"int","rules":"min=0"}}});
+            object[&key] = json!({"n":1});
+        }
+        let schema = Schema::from_json(json!({"fields":fields}).to_string()).unwrap();
+        let v = Validator::with_schema(schema);
+        measure!(
+            format!("wide/{width}"),
+            16384 / width,
+            v.check_map(black_box(&object)).await.unwrap()
+        );
+    }
 }

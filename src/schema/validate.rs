@@ -46,7 +46,7 @@ impl<'a> Frame<'a> {
         errors: &mut Vec<FieldError>,
     ) -> Result<Option<Child<'a>>, Error> {
         let access = &self.row;
-        for (i, (name, field, value)) in access.fields().enumerate().skip(self.field) {
+        for (i, (name, field, value)) in access.fields(self.field).enumerate() {
             let target = FieldTarget::new(path, name);
             let raw = value.raw().filter(|v| !v.is_null());
             if let Some(error) = raw.and_then(Value::__input_error) {
@@ -89,7 +89,7 @@ impl<'a> Frame<'a> {
                 if matches!(value, JsonValue::Array(values) if values.is_empty()) {
                     continue;
                 }
-                self.field = i + 1;
+                self.field += i + 1;
                 return Ok(Some(Child { name, scope, value }));
             }
         }
@@ -211,7 +211,7 @@ pub(super) fn preflight_fields(
     let mut access = Row::new(scope);
     access.load(&object);
 
-    for (name, field, value) in access.fields() {
+    for (name, field, value) in access.fields(0) {
         let target = FieldTarget::new(parent, name);
         field
             .group

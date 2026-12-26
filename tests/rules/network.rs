@@ -396,3 +396,38 @@ async fn fqdn_rejects_hyphens_at_either_label_boundary() {
         v.value(&name, "fqdn").await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn ulid_fits_in_128_bits() {
+    let v = Validator::new();
+    for lead in "0123456789ABCDEFGHJKMNPQRSTVWXYZ".chars() {
+        let id = format!("{lead}{}", "Z".repeat(25));
+        for text in [&id, &id.to_ascii_lowercase()] {
+            assert_eq!(v.value(text, "ulid").await.is_ok(), lead <= '7', "{text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn host_rules_limit_the_complete_name_without_the_root_dot() {
+    let v = Validator::new();
+    for last in [61, 62, 63] {
+        let host = [
+            "a".repeat(63),
+            "b".repeat(63),
+            "c".repeat(63),
+            "d".repeat(last),
+        ]
+        .join(".");
+        let valid = host.len() == 253;
+        for (rule, text) in [
+            ("hostname", host.clone()),
+            ("hostname_rfc1123", host.clone()),
+            ("hostname_port", format!("{host}:65535")),
+            ("fqdn", host.clone()),
+            ("fqdn", format!("{host}.")),
+        ] {
+            assert_eq!(v.value(&text, rule).await.is_ok(), valid, "{rule} {last}");
+        }
+    }
+}

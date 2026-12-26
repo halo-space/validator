@@ -172,15 +172,22 @@ fn field_rule(meta: ParseNestedMeta<'_>) -> syn::Result<RuleAttr> {
     let mut target = None;
 
     meta.parse_nested_meta(|nested| {
-        if nested.path.is_ident("name") {
-            name = Some(nested.value()?.parse::<LitStr>()?.value());
-        } else if nested.path.is_ident("param") {
-            parameter = Some(nested.value()?.parse::<LitStr>()?.value());
-        } else if nested.path.is_ident("target") {
-            target = Some(nested.value()?.parse::<LitStr>()?.value());
+        let Some(key) = nested.path.get_ident() else {
+            return Err(nested.error("field expects name, param, and target"));
+        };
+        let slot = if key == "name" {
+            &mut name
+        } else if key == "param" {
+            &mut parameter
+        } else if key == "target" {
+            &mut target
         } else {
             return Err(nested.error("field expects name, param, and target"));
+        };
+        if slot.is_some() {
+            return Err(nested.error(format!("duplicate field parameter '{key}'")));
         }
+        *slot = Some(nested.value()?.parse::<LitStr>()?.value());
         Ok(())
     })?;
 

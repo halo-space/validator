@@ -52,6 +52,10 @@ The `datetime` rule requires ASCII digits in each date, time and offset componen
 
 ### Format validation boundaries
 
+- `datetime` accepts second 60 only at a published positive leap second after applying the UTC offset. For example, `2016-12-31T23:59:60Z` and `2017-01-01T07:59:60+08:00` represent the same instant. The built-in table covers [IERS Bulletin C 72](https://hpiers.obspm.fr/iers/bul/bulc/Leap_Second.dat) and requires no network access.
+- `ulid` requires 26 case-insensitive Crockford Base32 characters. The first digit must be between `0` and `7` to fit in 128 bits.
+- `hostname`, `hostname_rfc1123`, `hostname_port` and `fqdn` limit the host to 253 bytes and each label to 63 bytes. The port and the optional final root dot accepted by `fqdn` do not count toward this limit.
+- `email` allows `~` before `@` and rejects it in the domain.
 - `origin` accepts HTTP(S) origins such as `https://example.com` and `https://[2001:db8::1]:443`. Use brackets only for IPv6 addresses. Write hostnames and IPv4 addresses directly. Ports range from 1 to 65535.
 - `datauri` accepts Base64 data URIs such as `data:;base64,SGk=` and `data:text/plain;charset=utf-8;base64,SGk=`. The media type is optional. Write parameters as `name=value` and percent-encode spaces and separators in values. Starting with `0.5.19`, the header must end in `;base64` immediately before the comma. The payload must satisfy the `base64` rule.
 - `json` checks the syntax of one complete JSON value and permits duplicate keys. It treats object keys as literal text, including names used internally by Serde. Schema parsing and `check_serde` still reject duplicate keys.

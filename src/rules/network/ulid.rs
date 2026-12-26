@@ -13,7 +13,10 @@ impl Rule for Ulid {
 }
 
 fn valid(value: &str) -> bool {
-    value.len() == 26 && value.bytes().all(valid_byte)
+    // The leading Base32 digit has only three bits in a 128-bit ULID.
+    value.len() == 26
+        && matches!(value.as_bytes()[0], b'0'..=b'7')
+        && value.bytes().skip(1).all(valid_byte)
 }
 
 fn valid_byte(byte: u8) -> bool {

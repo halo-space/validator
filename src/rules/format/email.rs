@@ -47,9 +47,7 @@ fn valid(value: &str) -> bool {
             || label.len() > 63
             || !label.chars().next().is_some_and(char::is_alphanumeric)
             || !label.chars().last().is_some_and(char::is_alphanumeric)
-            || !label
-                .chars()
-                .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '~'))
+            || !label.chars().all(|ch| ch.is_alphanumeric() || ch == '-')
             || last && !label.chars().next().is_some_and(char::is_alphabetic)
         {
             return false;

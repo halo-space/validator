@@ -2,6 +2,8 @@ mod alias;
 mod choice;
 mod collection;
 mod compare;
+#[cfg(any(feature = "format", feature = "network"))]
+mod domain;
 mod field;
 #[cfg(feature = "format")]
 mod format;

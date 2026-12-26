@@ -29,6 +29,10 @@
 
 ### 格式校验边界
 
+- `datetime` 的第 60 秒仅在换算到 UTC 后对应已公布的正闰秒时有效。例如 `2016-12-31T23:59:60Z` 和 `2017-01-01T07:59:60+08:00` 表示同一时刻。内置日期表依据 [IERS 公告](https://hpiers.obspm.fr/iers/bul/bulc/Leap_Second.dat) 更新到第 72 期，不会在运行时联网。
+- `ulid` 接受 26 个大小写不敏感的 Crockford Base32 字符，首字符只能是 `0` 至 `7`，以免超出 128 位。
+- `hostname`、`hostname_rfc1123`、`hostname_port` 和 `fqdn` 的主机名部分最多 253 字节，每段最多 63 字节。`fqdn` 可另带一个末尾的根点，端口不计入主机名长度。
+- `email` 允许在 `@` 前使用 `~`，域名中不允许使用。
 - `origin` 接受 HTTP(S) 源，例如 `https://example.com` 和 `https://[2001:db8::1]:443`。方括号只能包住 IPv6 地址。域名和 IPv4 地址直接填写，端口范围为 1 到 65535。
 - `datauri` 支持 Base64 编码的 Data URI，例如 `data:;base64,SGk=` 和 `data:text/plain;charset=utf-8;base64,SGk=`。媒体类型可省略。参数按 `名称=值` 书写，值中的空格和分隔符使用百分号编码。从 `0.5.19` 起，逗号前必须以 `;base64` 结束，逗号后必须有符合 `base64` 规则的载荷。
 - `json` 检查完整 JSON 文本的语法，允许重复键。对象键始终按普通文本处理，包括与 Serde 内部标记同名的键。Schema 解析和 `check_serde` 仍会拒绝重复键。
