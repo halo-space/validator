@@ -61,11 +61,10 @@ impl Eq for Schema {}
 impl Schema {
     /// Parses a schema from YAML text.
     pub fn from_yaml(yaml: impl AsRef<str>) -> Result<Self, Error> {
-        let value = serde_saphyr::from_str::<JsonValue>(yaml.as_ref()).map_err(|error| {
-            Error::InvalidSchema {
+        let json::Yaml(value) =
+            serde_saphyr::from_str(yaml.as_ref()).map_err(|error| Error::InvalidSchema {
                 reason: error.to_string(),
-            }
-        })?;
+            })?;
 
         Self::from_value(value)
     }

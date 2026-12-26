@@ -271,6 +271,8 @@ Validator::with_schema(schema).check_serde(&user).await?;
 
 从 `0.5.11` 起，`check_serde` 也检查 `serde_json::value::RawValue` 内部的重复键。若 JSON 使用超出 64 位范围的整数 ID，请在应用中配置 `serde_json = { version = "1", features = ["arbitrary_precision"] }`，再解析数据。这样比较和 `unique` 可以精确处理到 `i128`、`u128`。已经转换为浮点数的 ID 无法恢复原始精度。
 
+从 `0.5.19` 起，YAML Schema 和 `json` 规则会将 `$serde_json::private::RawValue` 和 `$serde_json::private::Number` 当作普通键名。下游项目启用 `raw_value` 或 `arbitrary_precision` 时，键的顺序也不会改变这一行为。
+
 从 `0.5.15` 起，开启 `serde_json/arbitrary_precision` 时，`check_serde` 在运行任何规则之前检查 JSON 数字的范围，包含未声明的子树和 `RawValue`。整数超出 `i128` 和 `u128` 可表示的范围，或小数和指数写法无法表示为有限 `f64` 时，返回 `Error::InvalidData`。开启 `fail_fast(true)` 也不会跳过这项检查。
 
 若省略 `type`，`check_map` 和 `check_serde` 会在执行当前字段的 `omitempty`、别名和候选分支之前检查实际类型。例如对整数 `1` 使用 `required|eq=oops` 会返回 `Error::InvalidRuleExpression`。若希望在 `prepare()` 阶段发现这类错误，请显式声明字段类型。

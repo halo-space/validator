@@ -7,6 +7,8 @@ include!("rules/unique.rs");
 #[cfg(feature = "format")]
 include!("rules/extended_format.rs");
 #[cfg(feature = "format")]
+include!("rules/boundaries.rs");
+#[cfg(feature = "format")]
 include!("rules/omitempty.rs");
 #[cfg(feature = "format")]
 include!("rules/color.rs");

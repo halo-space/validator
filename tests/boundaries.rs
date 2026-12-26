@@ -653,3 +653,40 @@ async fn nonfinite_limits_are_rejected_before_execution() {
         Err(Error::InvalidRuleExpression { .. })
     ));
 }
+
+#[cfg(feature = "format")]
+#[path = "consumer/markers.rs"]
+mod markers;
+
+#[test]
+fn yaml_preserves_schema_scalars_and_rejects_duplicate_names() {
+    let yaml = Schema::from_yaml(
+        r#"
+fields:
+  enabled: {type: boolean, rules: [{eq: false}]}
+  amount: {type: float, rules: [{range: {min: -0.5, max: 10}}]}
+  label: {rules: [{oneof: ["01", "02"]}, {required: null}]}
+"#,
+    )
+    .unwrap();
+    let json = Schema::from_json(
+        r#"{"fields":{
+        "enabled":{"type":"boolean","rules":[{"eq":false}]},
+        "amount":{"type":"float","rules":[{"range":{"min":-0.5,"max":10}}]},
+        "label":{"rules":[{"oneof":["01","02"]},{"required":null}]}
+    }}"#,
+    )
+    .unwrap();
+    assert_eq!(yaml, json);
+    Validator::with_schema(yaml).prepare().unwrap();
+    for text in [
+        "fields:\n  id: {rules: required}\n  id: {}",
+        "fields: {id: {rules: required, rules: min=1}}",
+        "fields: {id: {rules: [{length: {min: 1, min: 2}}]}}",
+    ] {
+        assert!(
+            matches!(Schema::from_yaml(text), Err(Error::InvalidSchema { .. })),
+            "{text}"
+        );
+    }
+}

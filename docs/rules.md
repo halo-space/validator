@@ -50,6 +50,12 @@ The `omitempty` control accepts no parameters, including inside aliases and sche
 
 The `datetime` rule requires ASCII digits in each date, time and offset component. A sign is allowed only at the start of the offset.
 
+### Format validation boundaries
+
+- `origin` accepts HTTP(S) origins such as `https://example.com` and `https://[2001:db8::1]:443`. Use brackets only for IPv6 addresses. Write hostnames and IPv4 addresses directly. Ports range from 1 to 65535.
+- `datauri` accepts Base64 data URIs such as `data:;base64,SGk=` and `data:text/plain;charset=utf-8;base64,SGk=`. The media type is optional. Write parameters as `name=value` and percent-encode spaces and separators in values. Starting with `0.5.19`, the header must end in `;base64` immediately before the comma. The payload must satisfy the `base64` rule.
+- `json` checks the syntax of one complete JSON value and permits duplicate keys. It treats object keys as literal text, including names used internally by Serde. Schema parsing and `check_serde` still reject duplicate keys.
+
 ## Parameter Signatures
 
 Rule parameters are strict. Positional and named parameters cannot be mixed in

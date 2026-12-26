@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::Ipv6Addr;
 
 use crate::{Field, Rule};
 
@@ -29,39 +29,19 @@ fn valid(value: &str) -> bool {
         return false;
     }
 
-    let Some((host, port)) = split_authority(authority) else {
-        return false;
-    };
-
-    valid_host(host) && port.is_none_or(valid_port)
-}
-
-fn split_authority(authority: &str) -> Option<(&str, Option<&str>)> {
     if let Some(rest) = authority.strip_prefix('[') {
-        let (host, rest) = rest.split_once(']')?;
-        let port = match rest {
-            "" => None,
-            rest => Some(rest.strip_prefix(':')?),
+        let Some((host, suffix)) = rest.split_once(']') else {
+            return false;
         };
-        return Some((host, port));
+        return host.parse::<Ipv6Addr>().is_ok()
+            && (suffix.is_empty() || suffix.strip_prefix(':').is_some_and(valid_port));
     }
 
-    if authority.matches(':').count() > 1 {
-        return None;
+    // IPv4 also satisfies the existing unbracketed hostname grammar.
+    match authority.split_once(':') {
+        Some((host, port)) => valid_hostname(host) && valid_port(port),
+        None => valid_hostname(authority),
     }
-
-    match authority.rsplit_once(':') {
-        Some((host, port)) => Some((host, Some(port))),
-        None => Some((authority, None)),
-    }
-}
-
-fn valid_host(host: &str) -> bool {
-    if host.is_empty() {
-        return false;
-    }
-
-    host.parse::<IpAddr>().is_ok() || valid_hostname(host)
 }
 
 fn valid_hostname(host: &str) -> bool {

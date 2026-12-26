@@ -65,7 +65,7 @@ impl SerializeStruct for Struct<'_> {
                 let text = text
                     .as_str()
                     .ok_or_else(|| Error::custom("expected raw JSON text"))?;
-                *parsed = Some(json::parse_with_limit::<true>(
+                *parsed = Some(json::parse_input(
                     text,
                     MAX_FRAMES - output.depth,
                     output.plan,

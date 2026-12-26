@@ -80,12 +80,21 @@ halo-validator-derive = {{ path = {json.dumps(str(DERIVE))} }}
     bins.rename(project / "verified")
     tests = project / "tests"
     tests.mkdir()
-    for case, feature in (("default", None), ("raw", "raw_value"), ("precision", "arbitrary_precision")):
-        shutil.copy(ROOT / "tests" / "consumer" / f"{case}.rs", tests)
-        cmd = ["cargo", "test", "--offline", "--target-dir", TARGET, "--test", case]
-        if feature:
-            cmd.extend(["--features", f"serde_json/{feature}"])
+    shutil.copy(ROOT / "tests" / "consumer" / "markers.rs", tests)
+    for case, features in (
+        ("default", ()),
+        ("raw", ("raw_value",)),
+        ("precision", ("arbitrary_precision",)),
+        (None, ("raw_value", "arbitrary_precision")),
+    ):
+        cmd = ["cargo", "test", "--offline", "--target-dir", TARGET, "--test", "markers"]
+        if case:
+            shutil.copy(ROOT / "tests" / "consumer" / f"{case}.rs", tests)
+            cmd.extend(["--test", case])
+        if features:
+            cmd.extend(["--features", ",".join(f"serde_json/{f}" for f in features)])
         subprocess.run(cmd, cwd=project, check=True)
+    print("Verified literal keys with all four serde_json feature combinations")
     print(f"Verified default, raw_value and arbitrary_precision consumers for {VERSION}")
 
 
