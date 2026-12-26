@@ -101,17 +101,27 @@ spec lookups. Each generated rule initializes its literal name and parameters
 once. Binding and parameter checks still use the current validator and
 instance. Validators with different configurations can validate the same type.
 
+Integer `oneof` and `noneof` parse candidates in declaration order at
+preflight or when a dynamic numeric kind first becomes known. Bound parameters
+cache signed and unsigned sets independently. Checks use binary search over
+sorted, deduplicated values. Errors retain the original text, order and duplicates.
+
 Each `partial` or `except` call builds a flat prefix tree over its selectors.
 Nested validation carries the current node and the parent's selection state.
 Only branching nodes need a hash lookup. The original selector order determines
 which unknown field is reported first. For unvisited paths, the generated
 lookup checks declarations and concrete collection entries without running
-rules. Filters reuse a thread-local string while calling the predicate,
+rules. Unvisited map selectors are sorted separately so one traversal can
+resolve multiple suffixes under each key. After a fail-fast error, lookup
+stays limited to selectors relevant to that error. Filters reuse a thread-local string while calling the predicate,
 retaining at most 4 KiB per thread. The buffer is released before any await.
 
 Derived nested collections await elements in order. Schema validation walks
 the compiled fields in depth-first order. Each request reuses a path string
-and one row buffer per depth. A frame remembers the next sibling and array
+and reads input fields as traversal reaches them. Each depth caches up to four
+distinct sibling references inline and switches to a reusable full row index
+for larger sets. These references remain valid across awaits.
+A frame remembers the next sibling and array
 index while child rules run. The traversal loop awaits each rule without
 boxing a recursive future for each object.
 

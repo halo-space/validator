@@ -10,88 +10,50 @@ pub(super) use none_of_ci::NoneOfCi;
 pub(super) use one_of::OneOf;
 pub(super) use one_of_ci::OneOfCi;
 
-fn validate(field: &Field<'_>, rule: &str) -> Result<(), crate::Error> {
-    let candidates = field
-        .params()
-        .list("values")
-        .ok_or_else(|| invalid(rule, "rule requires 'values' parameters"))?;
+enum Choices<'a> {
+    Signed(&'a [i128]),
+    Unsigned(&'a [u128]),
+    Text(&'a [String]),
+}
 
+fn choices<'a>(field: &'a Field<'_>, rule: &str) -> Result<Choices<'a>, crate::Error> {
+    let params = field.params();
+    let missing = || invalid(rule, "rule requires 'values' parameters");
+    let bad = |candidate: &str, kind: &str| {
+        invalid(
+            rule,
+            format!("candidate '{candidate}' must be a valid {kind}"),
+        )
+    };
     match field.value().kind() {
-        Kind::Int(_) => {
-            for candidate in candidates {
-                candidate.parse::<i128>().map_err(|_| {
-                    invalid(rule, format!("candidate '{candidate}' must be a valid int"))
-                })?;
-            }
-        }
-        Kind::Uint(_) => {
-            for candidate in candidates {
-                candidate.parse::<u128>().map_err(|_| {
-                    invalid(
-                        rule,
-                        format!("candidate '{candidate}' must be a valid uint"),
-                    )
-                })?;
-            }
-        }
-        Kind::String
-        | Kind::Bool
-        | Kind::Float(_)
-        | Kind::Vec
-        | Kind::Array
-        | Kind::Slice
-        | Kind::Map
-        | Kind::Option
-        | Kind::Time
-        | Kind::Other => {}
+        Kind::Int(_) => params
+            .signed("values")
+            .ok_or_else(missing)?
+            .map(Choices::Signed)
+            .map_err(|candidate| bad(candidate, "int")),
+        Kind::Uint(_) => params
+            .unsigned("values")
+            .ok_or_else(missing)?
+            .map(Choices::Unsigned)
+            .map_err(|candidate| bad(candidate, "uint")),
+        _ => params.list("values").map(Choices::Text).ok_or_else(missing),
     }
+}
 
-    Ok(())
+fn validate(field: &Field<'_>, rule: &str) -> Result<(), crate::Error> {
+    choices(field, rule).map(|_| ())
 }
 
 fn contains(field: &Field<'_>, rule: &str) -> Result<Option<bool>, crate::Error> {
-    validate(field, rule)?;
-    let candidates = field
-        .params()
-        .list("values")
-        .ok_or_else(|| invalid(rule, "rule requires 'values' parameters"))?;
-
-    match field.value().kind() {
-        Kind::String => Ok(field.value().string().map(|value| {
-            candidates
-                .iter()
-                .any(|candidate| candidate == value.as_ref())
-        })),
-        Kind::Int(_) => {
-            let Some(value) = field.value().int() else {
-                return Ok(None);
-            };
-            Ok(Some(candidates.iter().any(|candidate| {
-                candidate
-                    .parse::<i128>()
-                    .is_ok_and(|candidate| candidate == value)
-            })))
-        }
-        Kind::Uint(_) => {
-            let Some(value) = field.value().uint() else {
-                return Ok(None);
-            };
-            Ok(Some(candidates.iter().any(|candidate| {
-                candidate
-                    .parse::<u128>()
-                    .is_ok_and(|candidate| candidate == value)
-            })))
-        }
-        Kind::Bool
-        | Kind::Float(_)
-        | Kind::Vec
-        | Kind::Array
-        | Kind::Slice
-        | Kind::Map
-        | Kind::Option
-        | Kind::Time
-        | Kind::Other => Ok(None),
-    }
+    let value = field.value();
+    Ok(match choices(field, rule)? {
+        Choices::Signed(values) => value.int().map(|n| values.binary_search(&n).is_ok()),
+        Choices::Unsigned(values) => value.uint().map(|n| values.binary_search(&n).is_ok()),
+        Choices::Text(values) if value.kind() == Kind::String => value
+            .string()
+            .map(|s| values.iter().any(|candidate| candidate == s.as_ref())),
+        Choices::Text(_) => None,
+    })
 }
 
 fn contains_ignore_case(field: &Field<'_>) -> Option<bool> {

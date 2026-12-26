@@ -51,6 +51,7 @@ struct Labels {
 // Budgets leave headroom for platform and standard-library differences.
 #[tokio::test(flavor = "current_thread")]
 async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
+    check_lookup_budgets().await;
     const N: usize = 1024;
     let v = Validator::new();
     ALLOC.store(0, Relaxed);
@@ -231,4 +232,52 @@ fields:
     validator.value(&1u32, &previous).await.unwrap();
     let alias = ALLOC.load(Relaxed);
     assert!(alias < 8, "alias allocated {alias} times");
+}
+
+async fn check_lookup_budgets() {
+    const N: usize = 2048;
+    let v = Validator::new();
+    let labels = Labels {
+        entries: (0..N).map(|i| (format!("k{i:04}"), "x".into())).collect(),
+    };
+    let mut paths = vec!["entries".to_owned()];
+    paths.extend(labels.entries.keys().map(|k| format!("entries[\"{k}\"]")));
+    v.except(&labels, &paths).await.unwrap();
+    ALLOC.store(0, Relaxed);
+    BYTES.store(0, Relaxed);
+    v.except(&labels, &paths).await.unwrap();
+    let map = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+
+    let values = (0..1024)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let one = v.compile::<u32>(format!("oneof={values}")).unwrap();
+    let none = v.compile::<u32>(format!("noneof={values}")).unwrap();
+    ALLOC.store(0, Relaxed);
+    BYTES.store(0, Relaxed);
+    one.check(&1023).await.unwrap();
+    none.check(&1024).await.unwrap();
+    let choices = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+
+    let mut fields = json!({});
+    let mut input = json!({});
+    for i in 0..4096 {
+        let name = format!("f{i:04}");
+        fields[&name] = json!({"type":"string", "rules":"required"});
+        input[name] = json!(if i == 0 { "" } else { "ok" });
+    }
+    let schema = Schema::from_json(json!({"fields":fields}).to_string()).unwrap();
+    let v = Validator::with_schema(Config::new().fail_fast(true).bind(schema));
+    v.prepare().unwrap();
+    v.check_map(&input).await.unwrap_err();
+    ALLOC.store(0, Relaxed);
+    BYTES.store(0, Relaxed);
+    let err = v.check_map(&input).await.unwrap_err();
+    let wide = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+    assert_eq!(err.fields().unwrap()[0].namespace().as_str(), "f0000");
+    eprintln!("lookup allocations/bytes: map={map:?} choices={choices:?} wide={wide:?}");
+    assert!(map.0 < 96, "{map:?}");
+    assert_eq!(choices.0, 0);
+    assert!(wide.1 < 8192, "{wide:?}");
 }

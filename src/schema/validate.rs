@@ -45,7 +45,7 @@ impl<'a> Frame<'a> {
         context: &Context<'_>,
         errors: &mut Vec<FieldError>,
     ) -> Result<Option<Child<'a>>, Error> {
-        let access = self.row.view();
+        let access = &self.row;
         for (i, (name, field, value)) in access.fields().enumerate().skip(self.field) {
             let target = FieldTarget::new(path, name);
             let raw = value.raw().filter(|v| !v.is_null());
@@ -65,12 +65,12 @@ impl<'a> Frame<'a> {
                     let items = Collection::new(values, scope);
                     field
                         .group
-                        .execute_spec_with_items(errors, target, value, context, &access, &items)
+                        .execute_spec_with_items(errors, target, &value, context, access, &items)
                         .await?
                 } else {
                     field
                         .group
-                        .execute_spec(errors, target, value, context, &access)
+                        .execute_spec(errors, target, &value, context, access)
                         .await?
                 };
                 if flow == Flow::Stop {
@@ -200,14 +200,14 @@ pub(super) fn preflight_fields(
     scope: &Scope,
 ) -> Result<(), crate::Error> {
     let object = serde_json::Map::new();
-    let mut rows = Row::new(scope);
-    let access = rows.load(&object);
+    let mut access = Row::new(scope);
+    access.load(&object);
 
     for (name, field, value) in access.fields() {
         let target = FieldTarget::new(parent, name);
         field
             .group
-            .validate_with_fields(target, value, context, &access)?;
+            .validate_with_fields(target, &value, context, &access)?;
 
         if let Fields::Declared(children) = &field.children {
             preflight_fields(context, &namespace(parent, name), children)?;

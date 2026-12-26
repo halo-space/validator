@@ -125,14 +125,49 @@ impl<'a> Fields<'a> {
             Err(Error::Failed(_)) => None,
             Err(_) => return result,
         };
+        // Build the secondary index only for unvisited map paths. Keep the
+        // original order in verify so the first unknown selector still wins.
+        let mut pending = None;
         self.verify(|path| {
-            first.is_some_and(|failed| failed != path && !descendant(failed, path))
-                || T::__declares(Some(value), Selector { path, depth: 0 })
+            if first.is_some_and(|failed| failed != path && !descendant(failed, path)) {
+                return true;
+            }
+            let batch = if first.is_none() && self.ordered.len() > 1 && path.contains("[\"") {
+                pending
+                    .get_or_insert_with(|| self.pending_maps())
+                    .as_slice()
+            } else {
+                &[]
+            };
+            T::__declares(
+                Some(value),
+                Selector {
+                    path,
+                    full: path,
+                    batch,
+                    depth: 0,
+                },
+            )
         })?;
         result
     }
 
-    fn verify(&self, declares: impl Fn(&str) -> bool) -> Result<(), Error> {
+    fn pending_maps(&self) -> Vec<(&str, &AtomicBool)> {
+        let pending = self.ordered.iter().filter_map(|&(path, id)| {
+            let matched = &self.nodes[id].matched;
+            (!matched.load(Ordering::Relaxed) && path.contains("[\"")).then_some((path, matched))
+        });
+        let count = pending.clone().count();
+        if count < 2 {
+            return Vec::new();
+        }
+        let mut paths = Vec::with_capacity(count);
+        paths.extend(pending);
+        paths.sort_unstable_by_key(|&(path, _)| path);
+        paths
+    }
+
+    fn verify(&self, mut declares: impl FnMut(&str) -> bool) -> Result<(), Error> {
         // Retain input order for diagnostics. Only skipped branches and
         // absent options need the derive-generated fallback lookup.
         for &(path, id) in &self.ordered {
@@ -206,6 +241,8 @@ impl Cursor<'_> {
 #[derive(Clone, Copy)]
 pub struct Selector<'a> {
     path: &'a str,
+    full: &'a str,
+    batch: &'a [(&'a str, &'a AtomicBool)],
     depth: usize,
 }
 
@@ -228,6 +265,7 @@ impl<'a> Selector<'a> {
                     Self {
                         path,
                         depth: self.depth + 1,
+                        ..self
                     },
                 )
             })
@@ -258,12 +296,65 @@ impl<'a> Selector<'a> {
         }
         // Use the same escaped key spelling as execution, including non-string keys.
         let mut buffer = Path::default();
-        entries.any(|(key, value)| {
+        let offset = self.full.len() - self.path.len();
+        let prefix = &self.full[..offset + 2];
+        let start = self.batch.partition_point(|(path, _)| *path < prefix);
+        let tail = &self.batch[start..];
+        let batch = &tail[..tail.partition_point(|(path, _)| path.starts_with(prefix))];
+        if batch.len() < 2 {
+            return entries.any(|(key, value)| {
+                let target = buffer.key(FieldTarget::new("", ""), key);
+                self.path
+                    .strip_prefix(target.field_name())
+                    .is_some_and(|path| visit(key, value, Self { path, ..self }))
+            });
+        }
+
+        // Resolve every suffix under a displayed key in the same pass. A
+        // nested map receives only selectors sharing this exact key prefix.
+        let mut pending = batch;
+        for (key, value) in entries {
             let target = buffer.key(FieldTarget::new("", ""), key);
-            self.path
-                .strip_prefix(target.field_name())
-                .is_some_and(|path| visit(key, value, Self { path, ..self }))
-        })
+            let label = target.field_name();
+            let start = pending.partition_point(|(path, _)| &path[offset..] < label);
+            let tail = &pending[start..];
+            let group =
+                &tail[..tail.partition_point(|(path, _)| path[offset..].starts_with(label))];
+            for &(full, matched) in group {
+                if matched.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let path = &full[offset + label.len()..];
+                if visit(
+                    key,
+                    value,
+                    Self {
+                        path,
+                        full,
+                        batch: group,
+                        ..self
+                    },
+                ) {
+                    matched.store(true, Ordering::Relaxed);
+                }
+            }
+            // A sparse request can be complete long before the map ends.
+            // Each resolved prefix leaves the search range only once.
+            while let Some((_, matched)) = pending.first() {
+                if !matched.load(Ordering::Relaxed) {
+                    break;
+                }
+                pending = &pending[1..];
+            }
+            if pending.is_empty() {
+                return true;
+            }
+        }
+        // A recursive entry lookup may already have matched this path while
+        // checking an earlier suffix. Consult the shared result in either case.
+        batch
+            .binary_search_by_key(&self.full, |&(full, _)| full)
+            .is_ok_and(|i| batch[i].1.load(Ordering::Relaxed))
     }
 }
 

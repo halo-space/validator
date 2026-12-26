@@ -77,6 +77,7 @@ handlers! {
     "lte" => Lte,
     "range" => Range,
     "oneof" => OneOf,
+    "noneof" => NoneOf,
 }
 
 // Rules with mutable caches belong to one configuration.
@@ -91,7 +92,6 @@ pub(crate) fn load(registry: &mut Registry) -> Result<(), Error> {
     registry.rule("eq_ignore_case", EqIgnoreCase)?;
     registry.rule("ne_ignore_case", NeIgnoreCase)?;
     registry.rule("oneofci", OneOfCi)?;
-    registry.rule("noneof", NoneOf)?;
     registry.rule("noneofci", NoneOfCi)?;
     registry.rule("unique", Unique)?;
     registry.rule("contains", Contains)?;

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
 // The same compiled rule can be evaluated against several numeric kinds.
@@ -11,17 +12,32 @@ pub(crate) struct Limits {
     pub(crate) double: Option<f64>,
 }
 
+// A bound parameter has only one shape. Keep one pointer in the common
+// case and share parsed data across cloned error parameters.
+enum Parsed {
+    Limits(Limits),
+    Integers(Integers),
+}
+
+#[derive(Default)]
+struct Integers {
+    signed: Candidates<i128>,
+    unsigned: Candidates<u128>,
+}
+
+type Candidates<T> = OnceLock<Result<Vec<T>, usize>>;
+
 #[derive(Clone)]
 struct Bound {
     value: Param,
-    limits: OnceLock<Arc<Limits>>,
+    parsed: OnceLock<Arc<Parsed>>,
 }
 
 impl Bound {
     fn new(value: Param) -> Self {
         Self {
             value,
-            limits: OnceLock::new(),
+            parsed: OnceLock::new(),
         }
     }
 }
@@ -103,14 +119,55 @@ impl Params {
         let Param::Text(text) = &bound.value else {
             return None;
         };
-        Some(bound.limits.get_or_init(|| {
-            Arc::new(Limits {
+        let parsed = bound.parsed.get_or_init(|| {
+            Arc::new(Parsed::Limits(Limits {
                 signed: text.parse().ok(),
                 unsigned: text.parse().ok(),
                 single: super::FloatKind::F32.limit(text),
                 double: super::FloatKind::F64.limit(text),
-            })
-        }))
+            }))
+        });
+        match parsed.as_ref() {
+            Parsed::Limits(limits) => Some(limits),
+            _ => unreachable!("text parameter has a list cache"),
+        }
+    }
+
+    pub(crate) fn signed(&self, name: &str) -> Option<Result<&[i128], &str>> {
+        self.integers(name, |cache| &cache.signed)
+    }
+
+    pub(crate) fn unsigned(&self, name: &str) -> Option<Result<&[u128], &str>> {
+        self.integers(name, |cache| &cache.unsigned)
+    }
+
+    fn integers<T: FromStr + Ord + 'static>(
+        &self,
+        name: &str,
+        select: fn(&Integers) -> &Candidates<T>,
+    ) -> Option<Result<&[T], &str>> {
+        let bound = self.values.get(name)?;
+        let Param::List(values) = &bound.value else {
+            return None;
+        };
+        let parsed = bound
+            .parsed
+            .get_or_init(|| Arc::new(Parsed::Integers(Integers::default())));
+        let Parsed::Integers(cache) = parsed.as_ref() else {
+            unreachable!("list parameter has a text cache")
+        };
+        // Validate in declaration order. Sorting the private copy leaves
+        // the original order and spelling intact for error reporting.
+        let result = select(cache).get_or_init(|| {
+            let mut numbers = Vec::with_capacity(values.len());
+            for (index, value) in values.iter().enumerate() {
+                numbers.push(value.parse().map_err(|_| index)?);
+            }
+            numbers.sort_unstable();
+            numbers.dedup();
+            Ok(numbers)
+        });
+        Some(result.as_deref().map_err(|&index| values[index].as_str()))
     }
 
     /// Returns a text parameter by name.
