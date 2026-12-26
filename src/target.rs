@@ -1,7 +1,6 @@
 use std::fmt::{self, Write as _};
 use std::io::Write as _;
 
-use crate::core::FieldErrorParts;
 use crate::{Error, FieldError, Kind, Namespace, Params};
 
 // Generated fields and schema fields use the same name for both namespaces.
@@ -78,17 +77,14 @@ pub(crate) fn field_error(
 ) -> FieldError {
     let namespace = Namespace::new(namespace_for(target.type_name, target.field_name));
 
-    FieldError::new(FieldErrorParts {
-        struct_namespace: namespace.clone(),
+    FieldError::new(
         namespace,
-        field: target.field_name.to_owned(),
-        struct_field: target.field_name.to_owned(),
+        target.field_name.to_owned(),
         kind,
-        code: reason.to_owned(),
-        rule: rule.to_owned(),
-        reason: reason.to_owned(),
+        rule.to_owned(),
+        (rule != reason).then(|| reason.to_owned()),
         params,
-    })
+    )
 }
 
 pub(crate) fn push_nested_errors(
@@ -96,33 +92,26 @@ pub(crate) fn push_nested_errors(
     target: FieldTarget<'_>,
     nested: Error,
 ) {
-    if let Some(fields) = nested.into_fields() {
+    if let Some(mut fields) = nested.into_fields() {
         let parent = namespace_for(target.type_name, target.field_name);
-        errors.extend(fields.into_iter().map(|error| {
-            let path = nested_namespace(&parent, error.namespace().as_str());
-            let struct_path = nested_namespace(&parent, error.struct_namespace().as_str());
-            error.rebase(Namespace::new(path), Namespace::new(struct_path))
-        }));
-    }
-}
-
-fn nested_namespace(parent: &str, child: &str) -> String {
-    let relative = child
-        .split_once('.')
-        .map(|(_, relative)| relative)
-        .unwrap_or(child);
-
-    if relative.is_empty() {
-        parent.to_owned()
-    } else {
-        format!("{parent}.{relative}")
+        for error in &mut fields {
+            error.rebase(&parent);
+        }
+        if errors.is_empty() {
+            *errors = fields;
+        } else {
+            errors.append(&mut fields);
+        }
     }
 }
 
 pub(crate) fn namespace_for(type_name: &str, field_name: &str) -> String {
     if type_name.is_empty() {
-        field_name.to_owned()
-    } else {
-        format!("{type_name}.{field_name}")
+        return field_name.to_owned();
     }
+    let mut path = String::with_capacity(type_name.len() + 1 + field_name.len());
+    path.push_str(type_name);
+    path.push('.');
+    path.push_str(field_name);
+    path
 }

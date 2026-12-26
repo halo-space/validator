@@ -25,9 +25,14 @@ impl<'a> Rows<'a> {
         }
     }
 
-    pub(super) fn load(&mut self, object: &'a Map<String, Value>) -> Object<'_> {
+    pub(super) fn reset(&mut self, scope: &'a Scope) {
+        self.scope = scope;
         self.entries.clear();
         self.len = 0;
+    }
+
+    pub(super) fn load(&mut self, object: &'a Map<String, Value>) -> Object<'_, 'a> {
+        self.reset(self.scope);
         self.push(object);
         self.row(0)
     }
@@ -49,11 +54,11 @@ impl<'a> Rows<'a> {
         self.len += 1;
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = Object<'_>> {
+    pub(super) fn iter(&self) -> impl Iterator<Item = Object<'_, 'a>> {
         (0..self.len).map(|index| self.row(index))
     }
 
-    fn row(&self, index: usize) -> Object<'_> {
+    pub(super) fn row(&self, index: usize) -> Object<'_, 'a> {
         let count = self.scope.fields.len();
         let width = count + self.scope.paths.len();
         let start = index * width;
@@ -66,21 +71,23 @@ impl<'a> Rows<'a> {
     }
 }
 
-pub(super) struct Object<'a> {
-    scope: &'a Scope,
-    fields: &'a [Entry<'a>],
-    paths: &'a [Entry<'a>],
+pub(super) struct Object<'a, 'data> {
+    scope: &'data Scope,
+    fields: &'a [Entry<'data>],
+    paths: &'a [Entry<'data>],
 }
 
-impl<'a> Object<'a> {
+impl<'a, 'data> Object<'a, 'data> {
     // load and push follow the compiled field order. Only sibling lookups
     // and projections need to search by name.
-    pub(super) fn fields(&self) -> impl Iterator<Item = (&'a str, &'a Node, &'a Field<'a>)> {
+    pub(super) fn fields(
+        &self,
+    ) -> impl Iterator<Item = (&'data str, &'data Node, &'a Field<'data>)> {
         self.scope
             .fields
-            .values()
+            .iter()
             .zip(self.fields)
-            .map(|(node, (name, value))| (*name, node, value))
+            .map(|((_, node), (name, value))| (*name, node, value))
     }
 
     pub(super) fn get(&self, name: &str) -> Option<&'a Field<'a>> {
@@ -88,7 +95,7 @@ impl<'a> Object<'a> {
     }
 }
 
-impl CoreAccess for Object<'_> {
+impl CoreAccess for Object<'_, '_> {
     fn field<'a>(&'a self, name: &'a str) -> Option<FieldRef<'a>> {
         self.get(name).map(|value| FieldRef::new(name, value))
     }

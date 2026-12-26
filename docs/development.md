@@ -12,6 +12,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-featur
 cargo test --locked --workspace --all-targets --all-features
 cargo bench --locked --bench validation
 cargo bench --locked --bench concurrency
+cargo bench --locked --bench workload
 cargo package --locked --workspace --allow-dirty
 python3 .github/scripts/consumer.py
 ```
@@ -28,6 +29,8 @@ of 256 and 512. It reports the median of five batch means in nanoseconds per
 call and verifies the expected hit count.
 Compare medians from alternating runs on the same host with identical
 dependencies and benchmark code.
+
+The `workload` benchmark measures nested imports through `validate`, `check_map` and `check_serde` with valid input, all errors and fail-fast validation. It includes flat and projected array controls.
 
 After packaging, the consumer script uses Python 3.11 or later to compile and run complete English and Chinese examples and compile standalone type declarations in a temporary crate. Fragments that depend on application context are excluded.
 

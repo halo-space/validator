@@ -4,50 +4,38 @@ use thiserror::Error as ThisError;
 
 use super::{Kind, Namespace, Params};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 /// Describes one field that failed validation.
 pub struct FieldError {
     namespace: Namespace,
-    struct_namespace: Namespace,
     field: String,
-    struct_field: String,
     kind: Kind,
-    code: String,
     rule: String,
-    reason: String,
+    // Only aliases need a distinct underlying failure code.
+    reason: Option<String>,
     params: Params,
 }
 
-pub(crate) struct FieldErrorParts {
-    pub(crate) namespace: Namespace,
-    pub(crate) struct_namespace: Namespace,
-    pub(crate) field: String,
-    pub(crate) struct_field: String,
-    pub(crate) kind: Kind,
-    pub(crate) code: String,
-    pub(crate) rule: String,
-    pub(crate) reason: String,
-    pub(crate) params: Params,
-}
-
 impl FieldError {
-    pub(crate) fn rebase(mut self, namespace: Namespace, struct_namespace: Namespace) -> Self {
-        self.namespace = namespace;
-        self.struct_namespace = struct_namespace;
-        self
+    pub(crate) fn rebase(&mut self, parent: &str) {
+        self.namespace.rebase(parent);
     }
 
-    pub(crate) fn new(parts: FieldErrorParts) -> Self {
+    pub(crate) fn new(
+        namespace: Namespace,
+        field: String,
+        kind: Kind,
+        rule: String,
+        reason: Option<String>,
+        params: Params,
+    ) -> Self {
         Self {
-            namespace: parts.namespace,
-            struct_namespace: parts.struct_namespace,
-            field: parts.field,
-            struct_field: parts.struct_field,
-            kind: parts.kind,
-            code: parts.code,
-            rule: parts.rule,
-            reason: parts.reason,
-            params: parts.params,
+            namespace,
+            field,
+            kind,
+            rule,
+            reason,
+            params,
         }
     }
 
@@ -58,7 +46,7 @@ impl FieldError {
 
     /// Returns the namespace based on Rust struct field names.
     pub fn struct_namespace(&self) -> &Namespace {
-        &self.struct_namespace
+        self.namespace()
     }
 
     /// Returns the runtime field name.
@@ -68,7 +56,7 @@ impl FieldError {
 
     /// Returns the Rust struct field name.
     pub fn struct_field(&self) -> &str {
-        &self.struct_field
+        self.field()
     }
 
     /// Returns the field's declared or runtime value kind.
@@ -78,7 +66,7 @@ impl FieldError {
 
     /// Returns the stable machine-readable rule code for this failure.
     pub fn code(&self) -> &str {
-        &self.code
+        self.reason()
     }
 
     /// Returns the displayed rule name, including an outer alias when present.
@@ -88,12 +76,29 @@ impl FieldError {
 
     /// Returns the underlying rule that caused the failure.
     pub fn reason(&self) -> &str {
-        &self.reason
+        self.reason.as_deref().unwrap_or(&self.rule)
     }
 
     /// Returns the parameters bound to the failed rule.
     pub fn params(&self) -> &Params {
         &self.params
+    }
+}
+
+// Preserve the logical representation even when the storage is shared.
+impl fmt::Debug for FieldError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FieldError")
+            .field("namespace", self.namespace())
+            .field("struct_namespace", self.struct_namespace())
+            .field("field", &self.field())
+            .field("struct_field", &self.struct_field())
+            .field("kind", &self.kind())
+            .field("code", &self.code())
+            .field("rule", &self.rule())
+            .field("reason", &self.reason())
+            .field("params", self.params())
+            .finish()
     }
 }
 

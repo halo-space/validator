@@ -95,10 +95,18 @@ spec lookups. Each generated rule initializes its literal name and parameters
 once. Binding and parameter checks still use the current validator and
 instance. Validators with different configurations can validate the same type.
 
-Nested collections allocate one recursive future per loop and await each
-element in sequence. Schema arrays reuse one row of field storage. Rules
-such as `unique(id)` that borrow multiple rows keep all object fields in a
-single buffer, which subsequent row validation also uses.
+Derived nested collections await elements in order. Schema validation walks
+the compiled fields in depth-first order. Each request reuses a path string
+and one row buffer per depth. A frame remembers the next sibling and array
+index while child rules run. The traversal loop awaits each rule without
+boxing a recursive future for each object. Rules such as `unique(id)` can
+materialize multiple rows. Validation reuses these rows and releases them
+at the end of the array. Invalid items keep their input indices and consume
+no projected rows.
+
+Field errors own their paths. Identical runtime and Rust field names share
+storage. Aliases retain the displayed rule separately from the failure code.
+Nested validation updates the path in place and reuses the first error vector.
 
 Numeric comparisons cache the parsed bounds by representation and keep
 the original text for error reports. Field namespaces are rendered on demand.

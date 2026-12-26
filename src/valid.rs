@@ -1,4 +1,3 @@
-use crate::core::FieldErrorParts;
 use crate::{Error, FieldError, Kind, Namespace, Params};
 
 /// Collects field errors from a struct-level validation function.
@@ -88,16 +87,13 @@ impl ErrorBuilder<'_, '_> {
         };
 
         let namespace = format!("{}.{}", self.valid.type_name, self.field);
-        self.valid.errors.push(FieldError::new(FieldErrorParts {
-            namespace: Namespace::new(namespace.clone()),
-            struct_namespace: Namespace::new(namespace),
-            field: self.field.clone(),
-            struct_field: self.field,
+        self.valid.errors.push(FieldError::new(
+            Namespace::new(namespace),
+            self.field,
             kind,
-            code: self.rule.clone(),
-            rule: self.rule.clone(),
-            reason: self.rule,
-            params: self.params,
-        }));
+            self.rule,
+            None,
+            self.params,
+        ));
     }
 }

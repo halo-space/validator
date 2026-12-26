@@ -114,6 +114,55 @@ fields:
     let projected = ALLOC.load(Relaxed);
     assert!(projected < 64, "schema unique allocated {projected} times");
 
+    let nested = Validator::with_schema(
+        Schema::from_yaml(
+            r#"
+fields:
+  rows:
+    type: array
+    fields:
+      address:
+        fields:
+          city: {type: string, rules: [required]}
+      lines:
+        type: array
+        fields:
+          sku: {type: string, rules: [required]}
+"#,
+        )
+        .unwrap(),
+    );
+    let success =
+        json!({"rows": vec![json!({"address":{"city":"ok"}, "lines":[{"sku":"ok"}]}); N]});
+    nested.check_map(&success).await.unwrap();
+    ALLOC.store(0, Relaxed);
+    nested.check_map(&success).await.unwrap();
+    let successful = ALLOC.load(Relaxed);
+
+    let invalid = json!({"rows": vec![json!({"address":{"city":""}, "lines":[{"sku":""}]}); N]});
+    ALLOC.store(0, Relaxed);
+    let errors = nested
+        .check_map(&invalid)
+        .await
+        .unwrap_err()
+        .into_fields()
+        .unwrap();
+    let failed = ALLOC.load(Relaxed);
+    assert_eq!(errors.len(), 2 * N);
+    assert_eq!(
+        errors.last().unwrap().namespace().as_str(),
+        "rows[1023].lines[0].sku"
+    );
+    eprintln!("nested schema allocations: valid={successful} invalid={failed}");
+    assert!(
+        successful < 64,
+        "nested objects allocated {successful} times"
+    );
+    assert!(
+        failed < 4 * errors.len() + 64,
+        "error collection allocated {failed} times"
+    );
+
     // 1,024 successful leaf checks must not allocate a future per alias.
     let mut validator = Validator::new();
     let mut previous = "required".to_string();

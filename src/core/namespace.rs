@@ -10,6 +10,18 @@ impl Namespace {
         Self(value.into())
     }
 
+    pub(crate) fn rebase(&mut self, parent: &str) {
+        match self.0.find('.') {
+            Some(dot) if dot + 1 == self.0.len() => parent.clone_into(&mut self.0),
+            Some(dot) => self.0.replace_range(..dot, parent),
+            None if self.0.is_empty() => parent.clone_into(&mut self.0),
+            None => {
+                self.0.insert(0, '.');
+                self.0.insert_str(0, parent);
+            }
+        }
+    }
+
     /// Returns the rendered namespace path.
     pub fn as_str(&self) -> &str {
         &self.0

@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use crate::Error;
 use crate::core::{ItemVisitor, Items as CoreItems, Value as CoreValue};
 
-use super::access::{Object, Rows};
+use super::access::Rows;
 use super::compile::Scope;
 use super::invalid;
 
@@ -35,8 +35,8 @@ impl<'a> Collection<'a> {
         self.values.iter().filter_map(JsonValue::as_object)
     }
 
-    pub(super) fn cached(&self) -> impl Iterator<Item = Object<'_>> {
-        self.objects.get().into_iter().flat_map(Rows::iter)
+    pub(super) fn into_rows(self) -> Option<Rows<'a>> {
+        self.objects.into_inner()
     }
 }
 

@@ -47,14 +47,14 @@ impl Tree {
             return Ok(());
         };
 
-        let mut rows = super::access::Rows::new(&self.root);
-        let access = rows.load(object);
-        validate_fields(context, errors, "", &access).await
+        validate_fields(context, errors, &self.root, object).await
     }
 }
 
 pub(super) struct Scope {
-    pub(super) fields: BTreeMap<String, Node>,
+    // Compiled from a BTreeMap in name order. Resuming a parent after
+    // visiting a child needs a constant-time offset into its fields.
+    pub(super) fields: Vec<(String, Node)>,
     pub(super) paths: BTreeMap<String, Path>,
 }
 
@@ -76,7 +76,7 @@ impl Scope {
                     Node::compile(field, fields, registry, &mut paths)?,
                 ))
             })
-            .collect::<Result<BTreeMap<_, _>, Error>>()?;
+            .collect::<Result<Vec<_>, Error>>()?;
 
         Ok(Self { fields, paths })
     }
@@ -90,14 +90,10 @@ impl Scope {
             .paths
             .get(name)
             .ok_or_else(|| invalid(format!("undeclared array item field path '{name}'")))?;
-        let mut scope = self;
+        // Path::compile checked each intermediate object and recorded the
+        // leaf type. At runtime only the input can be missing or malformed.
         let mut object = object;
-
         for (index, segment) in path.segments.iter().enumerate() {
-            let node = scope
-                .fields
-                .get(segment)
-                .ok_or_else(|| invalid(format!("undeclared array item field path '{name}'")))?;
             let Some(value) = object.get(segment) else {
                 return Ok(Projected::Missing);
             };
@@ -105,7 +101,7 @@ impl Scope {
                 return Ok(Projected::Missing);
             }
             if index + 1 == path.segments.len() {
-                return Ok(if node.ty.is_none_or(|ty| ty.matches(value)) {
+                return Ok(if path.ty.is_none_or(|ty| ty.matches(value)) {
                     Projected::Value
                 } else {
                     Projected::Invalid
@@ -115,10 +111,6 @@ impl Scope {
             let Some(next) = value.as_object() else {
                 return Ok(Projected::Invalid);
             };
-            let Fields::Declared(children) = &node.children else {
-                return Ok(Projected::Invalid);
-            };
-            scope = children;
             object = next;
         }
 

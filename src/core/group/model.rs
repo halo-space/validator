@@ -69,6 +69,10 @@ impl Leaf {
 }
 
 impl Group {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
     pub(super) fn new(steps: Vec<Step>) -> Self {
         // Only concrete built-ins depend solely on the bound parameters and
         // declared kind. Extensions can observe siblings, time and call order.
