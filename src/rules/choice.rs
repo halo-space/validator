@@ -13,7 +13,7 @@ pub(super) use one_of_ci::OneOfCi;
 enum Choices<'a> {
     Signed(&'a [i128]),
     Unsigned(&'a [u128]),
-    Text(&'a [String]),
+    Text,
 }
 
 fn choices<'a>(field: &'a Field<'_>, rule: &str) -> Result<Choices<'a>, crate::Error> {
@@ -36,7 +36,10 @@ fn choices<'a>(field: &'a Field<'_>, rule: &str) -> Result<Choices<'a>, crate::E
             .ok_or_else(missing)?
             .map(Choices::Unsigned)
             .map_err(|candidate| bad(candidate, "uint")),
-        _ => params.list("values").map(Choices::Text).ok_or_else(missing),
+        _ => params
+            .list("values")
+            .map(|_| Choices::Text)
+            .ok_or_else(missing),
     }
 }
 
@@ -46,13 +49,15 @@ fn validate(field: &Field<'_>, rule: &str) -> Result<(), crate::Error> {
 
 fn contains(field: &Field<'_>, rule: &str) -> Result<Option<bool>, crate::Error> {
     let value = field.value();
+    if value.kind() == Kind::String {
+        return Ok(value
+            .string()
+            .and_then(|s| field.params().contains_exact("values", &s)));
+    }
     Ok(match choices(field, rule)? {
         Choices::Signed(values) => value.int().map(|n| values.binary_search(&n).is_ok()),
         Choices::Unsigned(values) => value.uint().map(|n| values.binary_search(&n).is_ok()),
-        Choices::Text(values) if value.kind() == Kind::String => value
-            .string()
-            .map(|s| values.iter().any(|candidate| candidate == s.as_ref())),
-        Choices::Text(_) => None,
+        Choices::Text => None,
     })
 }
 

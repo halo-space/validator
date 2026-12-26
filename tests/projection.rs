@@ -259,3 +259,56 @@ async fn config_extensions_in_alternatives_preserve_sibling_data() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn sibling_dependencies_keep_direct_nested_and_literal_object_targets() {
+    for (rule, confirm) in [
+        ("isdefault|eq_field=profile", json!({"id":1})),
+        ("isdefault|eq_field=profile.inner", json!({"id":1})),
+        ("required_if(meta.info=2)", Json::Null),
+        ("required_with(meta.info)", Json::Null),
+    ] {
+        let fields = json!({
+            "profile":{"fields":{"inner":{"fields":{"id":{}}}}},
+            "meta.info":{"fields":{"id":{}}},
+            "confirm":{"type":"object","rules":"verify"}
+        });
+        let v = Validator::with_schema(schema(fields))
+            .alias("verify", rule)
+            .unwrap();
+        let data = json!({
+            "profile":{"inner":{"id":1,"extra":true},"extra":true},
+            "meta.info":{"extra":true,"extra2":true},
+            "confirm":confirm
+        });
+        let expected = v.check_map(&data).await.unwrap_err();
+        let raw = RawValue::from_string(data.to_string()).unwrap();
+        for result in [v.check_serde(&data).await, v.check_serde(&raw).await] {
+            assert_eq!(result.unwrap_err().fields(), expected.fields(), "{rule}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn extension_with_explicit_target_can_read_other_siblings() {
+    struct Inspect;
+    impl Rule for Inspect {
+        fn signature(&self) -> Signature {
+            Signature::field("compare")
+        }
+        async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+            assert_eq!(field.params().text("compare"), Some("name"));
+            Observe.check(field).await
+        }
+    }
+    let v = Validator::with_schema(schema(json!({
+        "rows":{"type":"array","fields":{"id":{"type":"int"}}},
+        "name":{"type":"string"},
+        "other":{"rules":"inspect=name"}
+    })))
+    .rule("inspect", Inspect)
+    .unwrap();
+    v.check_serde(&json!({"name":"halo","rows":[{"id":1,"extra":"visible"}],"other":true}))
+        .await
+        .unwrap();
+}

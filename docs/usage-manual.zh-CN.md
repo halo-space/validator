@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.17" }
+halo = { package = "halo-validator", version = "=0.5.18" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -181,7 +181,7 @@ oneof("draft","published")
 required,email|url
 ```
 
-反复检查同一组选项时，可复用同一个 `Validator` 或 `compile` 返回的句柄。`oneofci` 和 `noneofci` 按需缓存小写候选值。错误中的 `params().list("values")` 会保留原始顺序、大小写和重复项。克隆 `Params` 后修改副本不会影响原错误或后续校验。
+反复检查同一组选项时，可复用同一个 `Validator` 或 `compile` 返回的句柄。对超过 32 项的字符串列表，`oneof` 和 `noneof` 在重复查询时按需建立索引。首项命中时无需建索引。`oneofci` 和 `noneofci` 按需缓存小写候选值。错误中的 `params().list("values")` 会保留原始顺序、大小写和重复项。克隆 `Params` 后修改副本不会影响原错误或后续校验。
 
 ## 7. 错误处理
 
@@ -225,7 +225,7 @@ async fn main() -> Result<(), Error> {
 }
 ```
 
-- `a|b` 会在 `a` 失败后继续尝试 `b`。当前字段的参数预检仍会先执行。Schema 在读取数据前检查整棵规则树。未声明类型的字段或条件目标，在访问相应字段时还会按当前行的实际类型预检参数。
+- `a|b` 会在 `a` 失败后继续尝试 `b`。如果 `a` 是别名，只有所有分支都失败时才构造这条候选表达式的字段错误。规则返回的执行错误仍会直接传递给调用方。当前字段的参数预检仍会先执行。Schema 在读取数据前检查整棵规则树。未声明类型的字段或条件目标，在访问相应字段时还会按当前行的实际类型预检参数。
 - 结构体按声明顺序访问，Schema 同层字段按名称排序，集合按迭代顺序访问。`HashMap` 的首个错误可能随迭代顺序改变。
 - `partial` 和 `except` 提前返回时不检查剩余选择路径。完整遍历仍会报告未知路径。
 - 已经开始的自定义回调会运行到结束。结构体回调上报多个错误时，先按选择范围过滤，再保留第一个匹配的错误。手写 `Validate` 实现内部的提前退出由实现者控制。
@@ -264,6 +264,8 @@ Validator::with_schema(schema).check_serde(&user).await?;
 ```
 
 从 `0.5.14` 起，`check_serde` 在一次 Serde 遍历中按 Schema 保留需要的数据。大型对象里有许多未声明字段时，可以减少临时内存。未声明字段仍会执行其 `Serialize` 实现，重复键、非有限浮点数、深度超限或序列化错误仍会导致 `Error::InvalidData`。即使开启 `fail_fast(true)`，也会在运行规则前检查输入。已有 `serde_json::Value` 时可直接使用 `check_map`。
+
+从 `0.5.18` 起，内置跨字段规则只要求完整保留其引用的目标。例如 `name` 使用 `eq_field=copy` 时，同级数组 `rows` 仍能按子字段筛选。自定义规则可能读取任意同级字段，因此其所在作用域仍会保留所有已声明字段的完整值。
 
 使用 `serde(flatten)` 或 `serde(rename)` 时，请确保同一对象内的 JSON 键唯一。从 `0.5.10` 起，`check_serde` 遇到重复键会返回 `Error::InvalidData`。请直接传入原始对象，`check_map` 无法发现转换成 JSON 值时已被覆盖的字段。
 

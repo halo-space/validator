@@ -52,6 +52,7 @@ struct Labels {
 #[tokio::test(flavor = "current_thread")]
 async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     check_lookup_budgets().await;
+    branch_budgets().await;
     serde_budgets().await;
     parameter_budgets().await;
     const N: usize = 1024;
@@ -351,9 +352,20 @@ async fn serde_budgets() {
         let before = counts(&v, &payload).await;
         (v, before)
     };
+    let compare = validator(json!({
+        "name":{"type":"string","rules":"match_name"},
+        "copy":{"type":"string"},
+        "rows":{"type":"array","fields":{"id":{"type":"uint"}}}
+    }))
+    .alias("match_name", "eq_field=copy|required")
+    .unwrap();
+    let small = counts(&compare, &payload).await;
     for row in &mut payload.rows {
         row.text = "y".repeat(4096);
     }
+    let large = counts(&compare, &payload).await;
+    eprintln!("cross-field projection calls/bytes: {small:?} -> {large:?}");
+    assert_eq!(large, small);
     assert_eq!(counts(&simple, &payload).await, unused);
     assert_eq!(counts(&partial, &payload).await, selected);
     #[cfg(feature = "format")]
@@ -412,4 +424,39 @@ async fn parameter_budgets() {
     assert_eq!(reject_list, (0, 0));
     assert!(failure.0 < 12 && failure.1 < 4096, "{failure:?}");
     assert!(miss.0 < 12 && miss.1 < 4096, "{miss:?}");
+
+    // The miss above scanned once. Indexing on reuse needs only a single
+    // buffer of positions, not a second copy of the strings.
+    let last = String::from("Code1023");
+    reset();
+    exact.check(&last).await.unwrap();
+    let build = counts();
+    reset();
+    exact.check(&last).await.unwrap();
+    let reused = counts();
+    eprintln!("exact index calls/bytes: build={build:?} reused={reused:?}");
+    assert_eq!(build.0, 1);
+    assert!(build.1 <= 1024 * size_of::<usize>());
+    assert_eq!(reused, (0, 0));
+}
+
+async fn branch_budgets() {
+    let v = Validator::new()
+        .alias("big", "min=100")
+        .unwrap()
+        .alias("multiple", "big,big,max=10")
+        .unwrap();
+    for expr in ["big|required", "multiple|required"] {
+        let plan = v.compile::<String>(expr).unwrap();
+        let input = "halo".to_owned();
+        plan.check(&input).await.unwrap();
+        ALLOC.store(0, Relaxed);
+        BYTES.store(0, Relaxed);
+        for _ in 0..1024 {
+            plan.check(&input).await.unwrap();
+        }
+        let counts = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+        eprintln!("{expr} calls/bytes: {counts:?}");
+        assert_eq!(counts, (0, 0));
+    }
 }

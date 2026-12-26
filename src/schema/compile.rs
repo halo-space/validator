@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as JsonValue;
 
@@ -63,7 +63,15 @@ pub(super) struct Scope {
     pub(super) fields: Vec<(String, Node)>,
     pub(super) paths: BTreeMap<String, Path>,
     pub(super) items: BTreeMap<String, Path>,
-    pub(super) project_children: bool,
+}
+
+// Built-ins can only read the targets bound by their signature. Extensions
+// may inspect any declared sibling, even with a plain value signature.
+#[derive(Default)]
+struct Dependencies<'a> {
+    extension: bool,
+    siblings: BTreeSet<&'a str>,
+    paths: BTreeMap<String, Path>,
 }
 
 impl Scope {
@@ -76,24 +84,50 @@ impl Scope {
         registry: &Registry,
         items: BTreeMap<String, Path>,
     ) -> Result<Self, Error> {
-        let mut paths = BTreeMap::new();
-        let mut project_children = true;
-        let fields = fields
-            .iter()
-            .map(|(name, field)| {
-                Ok((
-                    name.clone(),
-                    Node::compile(field, fields, registry, &mut paths, &mut project_children)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+        let mut dependencies = Dependencies::default();
+        let mut nodes = Vec::with_capacity(fields.len());
+        for (name, field) in fields {
+            let node = Node::compile(field, fields, registry, &mut dependencies)?;
+            nodes.push((name.clone(), node));
+        }
 
+        // Apply after binding the entire scope, including forward references
+        // and dependencies reached through aliases or alternatives.
+        if dependencies.extension {
+            for (_, node) in &mut nodes {
+                node.project = false;
+            }
+        } else {
+            for name in dependencies.siblings {
+                retain(&mut nodes, name, &[]);
+            }
+            for path in dependencies.paths.values() {
+                if let Some((first, rest)) = path.segments.split_first() {
+                    retain(&mut nodes, first, rest);
+                }
+            }
+        }
         Ok(Self {
-            fields,
-            paths,
+            fields: nodes,
+            paths: dependencies.paths,
             items,
-            project_children,
         })
+    }
+}
+
+// Only the terminal value needs its complete contents. Ancestors retain
+// declared keys, so unrelated branches at every depth can still project.
+fn retain(fields: &mut [(String, Node)], name: &str, rest: &[String]) {
+    let index = fields
+        .binary_search_by(|(key, _)| key.as_str().cmp(name))
+        .expect("validated sibling path");
+    let node = &mut fields[index].1;
+    if let Some((next, tail)) = rest.split_first() {
+        if let Fields::Declared(children) = &mut node.children {
+            retain(&mut children.fields, next, tail);
+        }
+    } else {
+        node.project = false;
     }
 }
 
@@ -101,17 +135,16 @@ pub(super) struct Node {
     pub(super) ty: Option<Type>,
     pub(super) group: Group,
     pub(super) dynamic_targets: bool,
-    pub(super) project_items: bool,
+    pub(super) project: bool,
     pub(super) children: Fields<Scope>,
 }
 
 impl Node {
-    fn compile(
+    fn compile<'a>(
         field: &FieldDef,
-        siblings: &BTreeMap<String, FieldDef>,
+        siblings: &'a BTreeMap<String, FieldDef>,
         registry: &Registry,
-        paths: &mut BTreeMap<String, Path>,
-        project_children: &mut bool,
+        dependencies: &mut Dependencies<'a>,
     ) -> Result<Self, Error> {
         let item_fields = if field.ty == Some(Type::Array) {
             field.fields.declared()
@@ -125,12 +158,8 @@ impl Node {
             &field.exprs,
             registry,
             item_fields.is_some(),
-            |name, signature, params, reads_siblings| {
-                // Inspect expanded aliases too. A rule observing a sibling
-                // may read its length or iterate all of its raw values.
-                if reads_siblings {
-                    *project_children = false;
-                }
+            |name, signature, params, extension| {
+                dependencies.extension |= extension;
                 // Array positions and length survive projection. Only keyed
                 // unique reads fields whose paths the compiler has verified.
                 project_items &= matches!(
@@ -143,7 +172,7 @@ impl Node {
                     params,
                     siblings,
                     item_fields,
-                    paths,
+                    dependencies,
                     &mut item_paths,
                 )?;
                 Ok(())
@@ -158,22 +187,22 @@ impl Node {
 
         Ok(Self {
             ty: field.ty,
+            project: project_items || (field.ty == Some(Type::Object) && group.is_empty()),
             group,
             dynamic_targets,
-            project_items,
             children,
         })
     }
 }
 
 // Return whether a referenced sibling needs its runtime kind for preflight.
-fn bind_targets(
+fn bind_targets<'a>(
     name: &str,
     signature: &Signature,
     params: &Params,
-    fields: &BTreeMap<String, FieldDef>,
+    fields: &'a BTreeMap<String, FieldDef>,
     item_fields: Option<&BTreeMap<String, FieldDef>>,
-    paths: &mut BTreeMap<String, Path>,
+    dependencies: &mut Dependencies<'a>,
     item_paths: &mut BTreeMap<String, Path>,
 ) -> Result<bool, Error> {
     let mut dynamic = false;
@@ -191,8 +220,12 @@ fn bind_targets(
             if path_target == Some(target) {
                 let path = Path::compile(name, target, fields)?;
                 dynamic |= path.ty.is_none();
-                paths.entry(target.to_owned()).or_insert(path);
-            } else if let Some(field) = fields.get(target) {
+                dependencies.paths.entry(target.to_owned()).or_insert(path);
+            } else if let Some((key, field)) = fields.get_key_value(target) {
+                // Conditions take literal names, including any dots.
+                if field.fields.is_declared() {
+                    dependencies.siblings.insert(key);
+                }
                 dynamic |= field.ty.is_none();
             } else {
                 return Err(invalid(format!(

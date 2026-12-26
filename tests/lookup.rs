@@ -372,3 +372,53 @@ async fn insensitive_choices_preflight_integer_candidates_before_skips() {
         ));
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn exact_choices_preserve_spelling_order_and_shared_dynamic_kinds() {
+    let v = Validator::new();
+    let list =
+        "1,01,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32";
+    let p = v
+        .compile::<serde_json::Value>(format!("oneof({list})"))
+        .unwrap();
+    p.check(&json!(1)).await.unwrap();
+    for _ in 0..3 {
+        p.check(&json!("01")).await.unwrap();
+        assert!(p.check(&json!("001")).await.unwrap_err().is_failed());
+    }
+    let list = (0..1024)
+        .map(|i| format!("Code{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let args = format!("{list},重複,Code1,é,É");
+    let one = v.compile::<String>(format!("oneof({args})")).unwrap();
+    let none = v.compile::<String>(format!("noneof({args})")).unwrap();
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let (one, none) = (one.clone(), none.clone());
+        let args = args.clone();
+        tasks.push(tokio::spawn(async move {
+            for input in [
+                "Code1023", "code1", "Code0", "重複", "É", "e\u{301}", "missing",
+            ] {
+                let found = args.split(',').any(|s| s == input);
+                let a = one.check(&input.to_owned()).await;
+                let b = none.check(&input.to_owned()).await;
+                assert_eq!(a.is_ok(), found);
+                assert_eq!(b.is_ok(), !found);
+                let err = if found { b } else { a }.unwrap_err();
+                assert_eq!(
+                    err.fields().unwrap()[0]
+                        .params()
+                        .list("values")
+                        .unwrap()
+                        .join(","),
+                    args
+                );
+            }
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+}

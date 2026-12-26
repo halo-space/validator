@@ -319,3 +319,53 @@ async fn manual_validation_batches_are_limited_at_the_public_boundary() {
     let v = Validator::from(Config::default().fail_fast(true));
     first(v.validate(&Manual).await, "$value", "required");
 }
+
+#[tokio::test]
+async fn alias_candidates_preserve_nested_failures_stops_and_call_order() {
+    for fast in [true, false] {
+        let (config, calls) = config(fast);
+        let v = Validator::from(config)
+            .alias("maybe", "tick,omitempty,tick")
+            .unwrap()
+            .alias("either", "maybe|twice")
+            .unwrap()
+            .alias("outer", "either|eq=ok")
+            .unwrap();
+        v.value(&"ok", "outer|required").await.unwrap();
+        assert_eq!(calls.swap(0, Relaxed), if fast { 2 } else { 4 });
+        let err = v.value(&"", "outer").await.unwrap_err();
+        let fields = err.fields().unwrap();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(
+            (fields[0].rule(), fields[0].reason()),
+            ("outer", "either|eq")
+        );
+        assert_eq!(calls.load(Relaxed), if fast { 2 } else { 3 });
+    }
+}
+
+#[tokio::test]
+async fn alias_candidate_propagates_execution_errors_after_a_rejection() {
+    struct Broken;
+    impl Rule for Broken {
+        async fn check(&self, _: &Field<'_>) -> Result<bool, Error> {
+            tokio::task::yield_now().await;
+            Err(Error::InvalidData {
+                reason: "lookup".into(),
+            })
+        }
+    }
+    for fast in [false, true] {
+        let v = Validator::from(Config::new().fail_fast(fast))
+            .rule("broken", Broken)
+            .unwrap()
+            .alias("candidate", "min=100,broken")
+            .unwrap();
+        let result = v.value(&"ok", "candidate|required").await;
+        if fast {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(Error::InvalidData { reason }) if reason == "lookup"));
+        }
+    }
+}

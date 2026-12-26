@@ -92,111 +92,104 @@ impl Group {
         scope: Scope<'_>,
     ) -> Result<Flow, Error> {
         for step in &self.steps {
-            let display = step.display.as_deref();
-            match step.action.as_ref() {
-                Action::Single(Leaf::OmitEmpty) => {
-                    if value.is_empty_value() {
-                        return Ok(Flow::Stop);
-                    }
-                }
-                Action::Single(Leaf::Rule {
-                    name,
-                    params,
-                    handler,
-                }) => {
-                    match self
-                        .evaluate_rule(target, value, context, params, handler, scope)
-                        .await?
-                    {
-                        Outcome::Pass => {}
+            let (name, params) = match step.action.as_ref() {
+                Action::Single(leaf) => {
+                    match Self::evaluate_leaf(target, value, context, leaf, scope).await? {
+                        Outcome::Pass => continue,
                         Outcome::Stop => return Ok(Flow::Stop),
-                        Outcome::Fail => errors.push(field_error(
-                            target.target,
-                            value.kind(),
-                            display.unwrap_or(name),
-                            name,
-                            params.clone(),
-                        )),
+                        Outcome::Fail => match leaf {
+                            Leaf::Rule { name, params, .. } => (name, params.clone()),
+                            Leaf::OmitEmpty => unreachable!("omitempty cannot fail"),
+                        },
                     }
                 }
                 Action::Any { checks, reason } => {
-                    let mut passes = false;
-                    for check in checks {
-                        match self.evaluate(target, value, check, context, scope).await? {
-                            Outcome::Pass => {
-                                passes = true;
-                                break;
-                            }
-                            Outcome::Fail => {}
-                            Outcome::Stop => return Ok(Flow::Stop),
-                        }
-                    }
-
-                    if !passes {
-                        let rule = display.unwrap_or(reason);
-                        errors.push(field_error(
-                            target.target,
-                            value.kind(),
-                            rule,
-                            reason,
-                            Params::new(),
-                        ));
+                    match Self::alternatives(target, value, checks, context, scope).await? {
+                        Outcome::Pass => continue,
+                        Outcome::Stop => return Ok(Flow::Stop),
+                        Outcome::Fail => (reason, Params::new()),
                     }
                 }
-            }
-            // Alias alternatives have a private error buffer. Stop the current
-            // group here and let the caller decide whether the failure counts.
-            if context.fail_fast && !errors.is_empty() {
+            };
+            errors.push(field_error(
+                target.target,
+                value.kind(),
+                step.display.as_deref().unwrap_or(name),
+                name,
+                params,
+            ));
+            if context.fail_fast {
                 return Ok(Flow::Stop);
             }
         }
-
         Ok(Flow::Continue)
     }
 
-    async fn evaluate<V: Value>(
-        &self,
+    // A rejected branch contributes only to the outer alternative's result.
+    // Do not materialize errors, paths or parameters that cannot escape it.
+    async fn alternatives<V: Value>(
         target: &FieldMeta<'_>,
         value: &V,
-        check: &Check,
+        checks: &[Check],
         context: &Context<'_>,
         scope: Scope<'_>,
     ) -> Result<Outcome, Error> {
-        match check {
-            Check::Direct(Leaf::OmitEmpty) => Ok(if value.is_empty_value() {
+        'branches: for check in checks {
+            let steps = match check {
+                Check::Direct(leaf) => {
+                    match Self::evaluate_leaf(target, value, context, leaf, scope).await? {
+                        Outcome::Fail => continue,
+                        result => return Ok(result),
+                    }
+                }
+                Check::Alias { group, .. } => &group.steps,
+            };
+
+            // Even after a failure the remaining rules can have side effects
+            // or return an execution error. Only fail-fast may skip them.
+            let mut failed = false;
+            for step in steps {
+                let outcome = match step.action.as_ref() {
+                    Action::Single(leaf) => {
+                        Self::evaluate_leaf(target, value, context, leaf, scope).await?
+                    }
+                    // Only nested alternatives require recursive future storage.
+                    Action::Any { checks, .. } => {
+                        Box::pin(Self::alternatives(target, value, checks, context, scope)).await?
+                    }
+                };
+                match outcome {
+                    Outcome::Pass => {}
+                    Outcome::Fail if context.fail_fast => continue 'branches,
+                    Outcome::Fail => failed = true,
+                    Outcome::Stop if failed => continue 'branches,
+                    Outcome::Stop => return Ok(Outcome::Stop),
+                }
+            }
+            if !failed {
+                return Ok(Outcome::Pass);
+            }
+        }
+        Ok(Outcome::Fail)
+    }
+
+    async fn evaluate_leaf<V: Value>(
+        target: &FieldMeta<'_>,
+        value: &V,
+        context: &Context<'_>,
+        leaf: &Leaf,
+        scope: Scope<'_>,
+    ) -> Result<Outcome, Error> {
+        let Leaf::Rule {
+            params, handler, ..
+        } = leaf
+        else {
+            return Ok(if value.is_empty_value() {
                 Outcome::Stop
             } else {
                 Outcome::Pass
-            }),
-            Check::Direct(Leaf::Rule {
-                params, handler, ..
-            }) => {
-                self.evaluate_rule(target, value, context, params, handler, scope)
-                    .await
-            }
-            Check::Alias { name: _, group } => {
-                let mut errors = Vec::new();
-                let flow = Box::pin(group.run(&mut errors, target, value, context, scope)).await?;
-                if flow == Flow::Stop && errors.is_empty() {
-                    Ok(Outcome::Stop)
-                } else if errors.is_empty() {
-                    Ok(Outcome::Pass)
-                } else {
-                    Ok(Outcome::Fail)
-                }
-            }
-        }
-    }
-
-    async fn evaluate_rule<V: Value>(
-        &self,
-        target: &FieldMeta<'_>,
-        value: &V,
-        context: &Context<'_>,
-        params: &Params,
-        handler: &crate::rules::Handler,
-        scope: Scope<'_>,
-    ) -> Result<Outcome, Error> {
+            });
+        };
         if value.is_none() && !handler.runner().validates_none() {
             return Ok(Outcome::Pass);
         }

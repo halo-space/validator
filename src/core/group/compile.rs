@@ -197,12 +197,7 @@ impl Group {
                 let signature = handler.runner().signature();
                 let params = signature.bind(name, params)?;
                 if let Some(inspect) = &mut aliases.inspect {
-                    inspect(
-                        name,
-                        &signature,
-                        &params,
-                        *extension || signature.requires_fields(),
-                    )?;
+                    inspect(name, &signature, &params, *extension)?;
                 }
                 if signature.requires_fields() && !mode.fields() {
                     return Err(Error::MissingFieldContext {

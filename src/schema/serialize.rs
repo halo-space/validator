@@ -55,15 +55,13 @@ impl<'a> Plan<'a> {
         let Some((_, node)) = found else {
             return Self::Discard;
         };
-        if scope.project_children
+        if node.project
             && let Some(children) = node.children.declared()
         {
-            if node.project_items {
+            if node.ty == Some(super::Type::Array) {
                 return Self::Array(children);
             }
-            if node.group.is_empty() {
-                return Self::Object(children);
-            }
+            return Self::Object(children);
         }
         Self::Full
     }

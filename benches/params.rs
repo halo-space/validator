@@ -74,11 +74,59 @@ async fn main() {
             exact.check(black_box(&other)).await.unwrap_err()
         );
     }
-    #[cfg(feature = "format")]
+    choices(&v).await;
+    alternatives().await;
     projection().await;
 }
 
-#[cfg(feature = "format")]
+async fn choices(v: &Validator) {
+    for n in [8, 1024, 8192] {
+        let list = (0..n)
+            .map(|i| format!("key{i:05}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let one = v.compile::<String>(format!("oneof({list})")).unwrap();
+        let none = v.compile::<String>(format!("noneof({list})")).unwrap();
+        let first = "key00000".to_owned();
+        let last = format!("key{:05}", n - 1);
+        let missing = "key99999".to_owned();
+        measure!(
+            format!("exact/first/{n}"),
+            100_000,
+            one.check(black_box(&first)).await.unwrap()
+        );
+        measure!(
+            format!("exact/last/{n}"),
+            8192,
+            one.check(black_box(&last)).await.unwrap()
+        );
+        measure!(
+            format!("exact/absent/{n}"),
+            8192,
+            none.check(black_box(&missing)).await.unwrap()
+        );
+    }
+}
+
+async fn alternatives() {
+    let v = Validator::new()
+        .alias("big", "min=100")
+        .unwrap()
+        .alias("pair", "big,max=200")
+        .unwrap()
+        .alias("either", "big|eq=other")
+        .unwrap();
+    let value = "halo".to_owned();
+    for name in ["min=100", "big", "pair", "either"] {
+        let plan = v.compile::<String>(format!("{name}|required")).unwrap();
+        measure!(
+            format!("branch/{name}"),
+            100_000,
+            plan.check(black_box(&value)).await.unwrap()
+        );
+    }
+}
+
 async fn projection() {
     use serde::Serialize;
     use serde_json::json;
@@ -90,11 +138,13 @@ async fn projection() {
     #[derive(Serialize)]
     struct Data {
         name: String,
+        copy: String,
         rows: Vec<Row>,
     }
     for n in [0, 1024] {
         let data = Data {
             name: "halo".into(),
+            copy: "halo".into(),
             rows: (1..=n)
                 .map(|id| Row {
                     id,
@@ -103,10 +153,12 @@ async fn projection() {
                 .collect(),
         };
         for (label, rule) in [
+            ("compare", "eq_field=copy"),
             ("alpha", "alpha"),
+            #[cfg(feature = "format")]
             ("regex", r#"regex(pattern="^[a-z]+$")"#),
         ] {
-            let fields = json!({"name":{"type":"string","rules":rule},"rows":{"type":"array","fields":{"id":{"type":"uint","rules":"required"}}}});
+            let fields = json!({"copy":{"type":"string"},"name":{"type":"string","rules":rule},"rows":{"type":"array","fields":{"id":{"type":"uint","rules":"required"}}}});
             let v = Validator::with_schema(
                 Schema::from_json(json!({"fields":fields}).to_string()).unwrap(),
             );

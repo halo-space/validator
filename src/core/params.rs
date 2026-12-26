@@ -24,6 +24,7 @@ enum Parsed {
 
 #[derive(Default)]
 struct List {
+    exact: OnceLock<Vec<usize>>,
     lowercase: OnceLock<Lowercase>,
     signed: Candidates<i128>,
     unsigned: Candidates<u128>,
@@ -166,6 +167,37 @@ impl Params {
             Parsed::Limits(limits) => Some(limits),
             _ => unreachable!("text parameter has a list cache"),
         }
+    }
+
+    pub(crate) fn contains_exact(&self, name: &str, value: &str) -> Option<bool> {
+        let bound = self.values().get(name)?;
+        let Param::List(values) = &bound.value else {
+            return None;
+        };
+        let (first, rest) = values.split_first()?;
+        if first == value {
+            return Some(true);
+        }
+        // Short lists and one-off checks are cheaper to scan. Build an
+        // index only on reuse, without cloning candidate strings or
+        // changing the original spelling and order exposed in errors.
+        if values.len() <= 32 {
+            return Some(rest.iter().any(|candidate| candidate == value));
+        }
+        if bound.parsed.get().is_none() {
+            bound.list_cache();
+            return Some(rest.iter().any(|candidate| candidate == value));
+        }
+        let index = bound.list_cache().exact.get_or_init(|| {
+            let mut indices: Vec<_> = (1..values.len()).collect();
+            indices.sort_unstable_by_key(|&i| values[i].as_str());
+            indices
+        });
+        Some(
+            index
+                .binary_search_by_key(&value, |&i| values[i].as_str())
+                .is_ok(),
+        )
     }
 
     pub(crate) fn signed(&self, name: &str) -> Option<Result<&[i128], &str>> {

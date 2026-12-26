@@ -111,6 +111,12 @@ declaration order during preflight or when a dynamic numeric kind first
 becomes known. Bound parameters cache signed and unsigned sets independently. Checks use binary search over
 sorted, deduplicated values. Errors retain the original text, order and duplicates.
 
+Exact string choices compare the first candidate directly. Lists of up to
+32 entries use a linear scan. Larger lists scan on first use and sort the
+remaining positions on reuse. Binary search then reads the original strings
+without copying them. A prior numeric lookup can already have initialized
+the list cache for a dynamic value.
+
 `oneofci` and `noneofci` compare small ASCII lists directly. For more than
 eight ASCII candidates, a first-item hit avoids indexing. The first lookup
 past that item scans the list and the next builds a shared hash set. Unicode
@@ -147,11 +153,11 @@ object. Only omitted keys need separate duplicate tracking.
 
 Nested projection preserves array positions and the declared paths used by
 keyed `unique`. Rules that inspect whole objects, such as `omitempty` or
-object length checks, retain those objects. If a scope contains a field-aware
-rule or an extension that might inspect siblings, its declared children
-retain their full values. These decisions include rules reached via aliases.
-The compiler uses the rule signature and extension registration to decide
-sibling access. The built-in `regex` cache is local to the configuration
+object length checks, retain those objects. After binding the entire scope, the compiler
+retains the full value at each target referenced by a built-in rule, including
+aliases and alternatives. Other branches can still project, even below a
+shared parent. Conditions use literal sibling names. Extensions can inspect
+any sibling, so their scope retains all declared children in full. The built-in `regex` cache is local to the configuration
 and does not disable projection of sibling objects or arrays.
 The same asynchronous tree handles the result and `check_map` inputs.
 
@@ -173,7 +179,10 @@ Numeric comparisons cache the parsed bounds by representation and keep
 the original text for error reports. Field namespaces are rendered on demand.
 
 Ordinary aliases expand at compile time and share bound actions. An alias
-inside an alternative still collects failures separately. Groups of built-ins
+inside an alternative tracks a local failure flag. Only the outer expression
+creates a field error when every branch fails. Nested alternatives use
+`Box::pin` for recursive futures. With fail-fast disabled, later checks still
+run in order and execution errors propagate immediately. Groups of built-ins
 whose parameter checks depend only on declared kind and bound arguments
 remember the first successfully checked kind. Other kinds, dynamic values
 and extensions follow their existing preflight paths.
