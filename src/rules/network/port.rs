@@ -8,7 +8,10 @@ impl Rule for Port {
         Ok(field
             .value()
             .string()
-            .and_then(|value| value.parse::<u16>().ok())
-            .is_some_and(|port| port > 0))
+            .is_some_and(|value| valid(value.as_ref())))
     }
+}
+
+pub(super) fn valid(value: &str) -> bool {
+    value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u16>().is_ok_and(|port| port > 0)
 }

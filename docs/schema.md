@@ -141,6 +141,12 @@ The Schema is resolved and compiled before user serialization, so
 `MissingSchema` or invalid Schema configuration cannot be hidden by a custom
 serializer failure.
 
+`check_serde` returns `Error::InvalidData` when two entries in the same object
+produce the same JSON key. This includes collisions from `serde(flatten)`,
+`serde(rename)` and map keys such as the integer `1` and the string `"1"`.
+Different objects may reuse a key. Skipped fields do not count. If you build
+a `serde_json::Value` first, `check_map` cannot detect keys already overwritten.
+
 `check_serde` rejects NaN and infinite floats anywhere in the serialized
 data with `Error::InvalidData`. Real nulls and `None` keep their usual
 meaning. An `f32` uses its decimal representation. If you convert to

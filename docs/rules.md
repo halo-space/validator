@@ -98,6 +98,12 @@ empty configuration and does not allow `exact` together with `min` or `max`;
 Choice rules dispatch by field type for strings, `int` values, and `uint` values.
 URL and URI rules use structured parsers. `hostname` follows RFC952, while
 `hostname_rfc1123` permits a leading digit and `fqdn` requires a non-numeric TLD.
+`port` and the port in `hostname_port` require ASCII digits with a value from
+1 through 65535. CIDR prefix lengths also require ASCII digits. Leading zeros
+are allowed, but `+80` and `10.0.0.0/+8` fail. The `uri` rule rejects raw
+whitespace and control characters anywhere, including the fragment after
+`#`. Use `%20` for a space.
+
 `cidr` accepts IPv4 or IPv6 address-prefix notation, while `cidrv4` additionally
 requires a canonical network address. `mac` accepts 6-, 8-, and 20-octet link
 addresses, and lowercase `uuid4` / `uuid5` check both version and RFC variant.

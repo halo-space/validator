@@ -17,10 +17,7 @@ fn valid(value: &str) -> bool {
         return false;
     };
 
-    let Ok(port) = port.parse::<u16>() else {
-        return false;
-    };
-    if port == 0 {
+    if !super::port::valid(port) {
         return false;
     }
 

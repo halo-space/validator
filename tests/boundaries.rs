@@ -408,3 +408,181 @@ async fn json_schema_numbers_survive_dependency_feature_unification() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn json_serde_rejects_overlapping_fields_per_object() {
+    #[derive(Serialize)]
+    struct Named {
+        name: &'static str,
+    }
+    #[derive(Serialize)]
+    struct Extra {
+        name: &'static str,
+        #[serde(flatten)]
+        extra: Named,
+    }
+    #[derive(Serialize)]
+    struct First {
+        #[serde(flatten)]
+        extra: Named,
+        name: &'static str,
+    }
+    #[derive(Serialize)]
+    struct Renamed {
+        name: &'static str,
+        #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+        alias: Option<&'static str>,
+    }
+    #[derive(Serialize)]
+    enum Event {
+        Update {
+            name: String,
+            #[serde(rename = "name")]
+            alias: String,
+        },
+    }
+    let schema = Schema::from_yaml("fields:\n  name: {type: string, rules: [required]}").unwrap();
+    let v = Validator::with_schema(schema);
+    let named = || Named { name: "ok" };
+    for result in [
+        v.check_serde(&Extra {
+            name: "",
+            extra: named(),
+        })
+        .await,
+        v.check_serde(&First {
+            extra: named(),
+            name: "",
+        })
+        .await,
+        v.check_serde(&Renamed {
+            name: "ok",
+            alias: Some("ok"),
+        })
+        .await,
+        v.check_serde(&(
+            "a",
+            [Event::Update {
+                name: String::new(),
+                alias: String::new(),
+            }],
+        ))
+        .await,
+    ] {
+        assert!(
+            matches!(result, Err(Error::InvalidData {ref reason}) if reason.contains("duplicate")),
+            "{result:?}"
+        );
+    }
+    v.check_serde(&Renamed {
+        name: "ok",
+        alias: None,
+    })
+    .await
+    .unwrap();
+    v.check_serde(&json!({"name":"ok", "other":[{"name":"a"}, {"name":"b"}]}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn json_serde_compares_the_serialized_map_keys() {
+    use serde::ser::SerializeMap;
+    struct Entries(&'static str);
+    impl Serialize for Entries {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(None)?;
+            map.serialize_entry(&1u8, "one")?;
+            map.serialize_key(self.0)?;
+            map.serialize_value("two")?;
+            map.end()
+        }
+    }
+    let v = Validator::with_schema(Schema::from_yaml("fields:\n  name: {type: string}").unwrap());
+    v.check_serde(&Entries("01")).await.unwrap();
+    let result = v.check_serde(&Entries("1")).await;
+    assert!(
+        matches!(result, Err(Error::InvalidData {ref reason}) if reason.contains("duplicate")),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn json_serde_validates_map_keys_in_one_pass() {
+    use serde::ser::SerializeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Count(AtomicUsize);
+    impl Serialize for Count {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            serializer.serialize_str("count")
+        }
+    }
+    struct Pair<T>(T, &'static str);
+    impl<T: Serialize> Serialize for Pair<T> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry(&self.0, "a")?;
+            map.serialize_entry(self.1, "b")?;
+            map.end()
+        }
+    }
+    #[derive(Serialize)]
+    struct Id(u128);
+    #[derive(Serialize)]
+    enum Tag {
+        Name,
+    }
+    let v = Validator::with_schema(Schema::from_yaml("fields:\n  name: {type: string}").unwrap());
+    let data = Pair(Count(AtomicUsize::new(0)), "other");
+    v.check_serde(&data).await.unwrap();
+    assert_eq!(data.0.0.load(Ordering::Relaxed), 1);
+    v.check_serde(&Pair(1.0, "1")).await.unwrap();
+    v.check_serde(&Pair(Id(u128::MAX), "id")).await.unwrap();
+    for result in [
+        v.check_serde(&Pair(1.0, "1.0")).await,
+        v.check_serde(&Pair(0.1_f32, "0.1")).await,
+        v.check_serde(&Pair(Id(23), "23")).await,
+        v.check_serde(&Pair(Tag::Name, "Name")).await,
+        v.check_serde(&Pair(true, "true")).await,
+        v.check_serde(&Pair('λ', "λ")).await,
+    ] {
+        assert!(
+            matches!(result, Err(Error::InvalidData {ref reason}) if reason.contains("duplicate")),
+            "{result:?}"
+        );
+    }
+    for result in [
+        v.check_serde(&Pair(f32::NAN, "other")).await,
+        v.check_serde(&Pair(Some(1), "other")).await,
+        v.check_serde(&Pair([0, 1], "other")).await,
+    ] {
+        assert!(
+            matches!(result, Err(Error::InvalidData { .. })),
+            "{result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn json_serde_checks_large_structs_even_with_inexact_size_hints() {
+    use serde::ser::SerializeStruct;
+    struct Wide(&'static str);
+    impl Serialize for Wide {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut object = serializer.serialize_struct("Wide", 1)?;
+            for key in ["a", "b", "c", "d", "e", "f", "g", "h", "i", self.0] {
+                object.serialize_field(key, "ok")?;
+            }
+            object.end()
+        }
+    }
+    let v = Validator::with_schema(Schema::from_yaml("fields:\n  name: {type: string}").unwrap());
+    v.check_serde(&Wide("j")).await.unwrap();
+    for key in ["a", "i"] {
+        assert!(
+            matches!(v.check_serde(&Wide(key)).await, Err(Error::InvalidData {reason}) if reason.contains("duplicate"))
+        );
+    }
+}

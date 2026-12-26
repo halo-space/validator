@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.9" }
+halo = { package = "halo-validator", version = "=0.5.10" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -248,6 +248,8 @@ Validator::with_schema(schema).check_map(&data).await?;
 ```rust
 Validator::with_schema(schema).check_serde(&user).await?;
 ```
+
+使用 `serde(flatten)` 或 `serde(rename)` 时，请确保同一对象内的 JSON 键唯一。从 `0.5.10` 起，`check_serde` 遇到重复键会返回 `Error::InvalidData`。请直接传入原始对象，`check_map` 无法发现转换成 JSON 值时已被覆盖的字段。
 
 如果业务字段可能出现 NaN 或无穷大，直接将原始对象传给 `check_serde`。这些值会返回 `Error::InvalidData`。提前转为 JSON 可能丢失非有限数与空值的区别。
 

@@ -1,5 +1,10 @@
-//! Preserve serde field names and container semantics while checking floats
-//! before the JSON value serializer maps non-finite numbers to null.
+//! Check numbers and object keys before JSON conversion loses information.
+mod key;
+mod object;
+
+use std::collections::HashSet;
+
+use object::{Fields, Object};
 use serde::ser::{self, Error as _, Serialize, Serializer};
 
 pub(crate) fn convert<T: Serialize + ?Sized>(data: &T) -> serde_json::Result<serde_json::Value> {
@@ -40,6 +45,17 @@ macro_rules! container {
     )*};
 }
 
+macro_rules! object {
+    ($($ty:ident($keys:ty) => $method:ident($($arg:ident: $arg_ty:ty),*)),*) => {$(
+        type $ty = Object<S::$ty, $keys>;
+        fn $method(self, $($arg: $arg_ty),*) -> Result<Self::$ty, Self::Error> {
+            self.0.$method($($arg),*).map(|inner| Object {
+                inner, depth: self.1, keys: Default::default(),
+            })
+        }
+    )*};
+}
+
 impl<S: Serializer> Serializer for Checked<S> {
     type Ok = S::Ok;
     type Error = S::Error;
@@ -57,10 +73,13 @@ impl<S: Serializer> Serializer for Checked<S> {
         SerializeSeq => serialize_seq(len: Option<usize>),
         SerializeTuple => serialize_tuple(len: usize),
         SerializeTupleStruct => serialize_tuple_struct(name: &'static str, len: usize),
-        SerializeTupleVariant => serialize_tuple_variant(name: &'static str, index: u32, variant: &'static str, len: usize),
-        SerializeMap => serialize_map(len: Option<usize>),
-        SerializeStruct => serialize_struct(name: &'static str, len: usize),
-        SerializeStructVariant => serialize_struct_variant(name: &'static str, index: u32, variant: &'static str, len: usize)
+        SerializeTupleVariant => serialize_tuple_variant(name: &'static str, index: u32, variant: &'static str, len: usize)
+    }
+
+    object! {
+        SerializeMap(HashSet<String>) => serialize_map(len: Option<usize>),
+        SerializeStruct(Fields) => serialize_struct(name: &'static str, len: usize),
+        SerializeStructVariant(Fields) => serialize_struct_variant(name: &'static str, index: u32, variant: &'static str, len: usize)
     }
 
     fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {
@@ -119,6 +138,3 @@ compound!(SerializeSeq, serialize_element());
 compound!(SerializeTuple, serialize_element());
 compound!(SerializeTupleStruct, serialize_field());
 compound!(SerializeTupleVariant, serialize_field());
-compound!(SerializeMap, serialize_key(), serialize_value());
-compound!(SerializeStruct, serialize_field(key: &'static str));
-compound!(SerializeStructVariant, serialize_field(key: &'static str));

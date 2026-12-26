@@ -4,6 +4,7 @@ async fn public_collection_contracts_compile() {
     tests.compile_fail("tests/ui/check_return.rs");
     tests.pass("tests/ui/collection_rules.rs");
     tests.pass("tests/ui/dive_nested.rs");
+    tests.pass("tests/ui/hygiene.rs");
     tests.compile_fail("tests/ui/field_path_conditional.rs");
     tests.compile_fail("tests/ui/field_path_invalid_syntax.rs");
     tests.compile_fail("tests/ui/field_path_private.rs");

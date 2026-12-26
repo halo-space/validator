@@ -14,14 +14,26 @@ pub(super) fn access(rules: &[RuleAttr], ty: &Type, value: TokenStream) -> Token
         }),
         RuleAttr::Nested => Some(quote! { selector.nested(#value) }),
         RuleAttr::Dive(DiveAttr::Values(rules)) => {
-            let inner = access(rules, collection_item(ty)?, quote!(Some(item)));
+            let inner = access(
+                rules,
+                collection_item(ty)?,
+                quote!(::core::option::Option::Some(item)),
+            );
             Some(quote! {
                 (#value).is_some_and(|items| selector.index(items, |item, selector| #inner))
             })
         }
         RuleAttr::Dive(DiveAttr::Map { keys, values }) => {
-            let key = access(keys, map_key(ty)?, quote!(Some(key)));
-            let entry = access(values, map_value(ty)?, quote!(Some(entry)));
+            let key = access(
+                keys,
+                map_key(ty)?,
+                quote!(::core::option::Option::Some(key)),
+            );
+            let entry = access(
+                values,
+                map_value(ty)?,
+                quote!(::core::option::Option::Some(entry)),
+            );
             Some(quote! {
                 (#value).is_some_and(|map| selector.entry(map.iter(), |key, entry, selector| {
                     #key || #entry

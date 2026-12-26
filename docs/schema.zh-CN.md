@@ -92,6 +92,8 @@ fields:
 Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`serde(rename_all)`、`serde(skip_serializing_if)` 和 `serde(flatten)`。
 `check_serde` 会先取得并编译 Schema，再调用用户的序列化实现，因此 `MissingSchema` 或非法 Schema 配置不会被自定义 serializer 错误遮住。
 
+同一对象中有两个字段序列化为相同的 JSON 键时，`check_serde` 返回 `Error::InvalidData`。这包括 `serde(flatten)`、`serde(rename)` 造成的同名字段，以及整数 `1` 和字符串 `"1"` 这样的 Map 键。不同对象可以使用相同键名，跳过序列化的字段不参与检查。提前转换成 `serde_json::Value` 后，`check_map` 无法发现已被覆盖的键。
+
 `check_serde` 遇到 NaN 或正负无穷会返回 `Error::InvalidData`，包括嵌套容器中的浮点数。真实的空值和 `None` 保持原有语义。`f32` 使用其十进制表示。如果先转成 `serde_json::Value`，非有限数可能已经变成空值，`check_map` 无法还原。
 
 `Schema::from_json` 会拒绝任意层级的重复键。即使其他依赖启用了

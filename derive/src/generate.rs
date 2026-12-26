@@ -98,7 +98,7 @@ pub(super) fn build_checks(
                     if segments.len() == 1 {
                         let member = &segments[0];
                         return quote! {
-                            #name => Some(&item.#member as &dyn #crate_path::Value),
+                            #name => ::core::option::Option::Some(&item.#member as &dyn #crate_path::Value),
                         };
                     }
 
@@ -133,7 +133,7 @@ pub(super) fn build_checks(
                         #kind,
                         |item, field| match field {
                             #(#arms)*
-                            _ => None,
+                            _ => ::core::option::Option::None,
                         },
                     );
                     let #spec = validator.__validate_item_params(

@@ -69,4 +69,6 @@ Equality 规则比较字符串内容，不比较长度。`length` 不允许空�
 
 Choice 类规则会根据字段类型分派，当前支持字符串、有符号整数和无符号整数。
 URL 和 URI 使用结构化解析器；`hostname` 遵循 RFC952，`hostname_rfc1123` 允许数字开头，`fqdn` 要求非数字顶级域名。
+`port` 和 `hostname_port` 中的端口只能使用 ASCII 数字，取值范围为 1 到 65535。CIDR 前缀长度也只能使用 ASCII 数字。允许前导零，`+80` 和 `10.0.0.0/+8` 会校验失败。`uri` 拒绝原始空白字符和控制字符，包括 `#` 之后的片段。空格请使用 `%20` 编码。
+
 `cidr` 接受 IPv4 或 IPv6 address-prefix，`cidrv4` 额外要求 canonical network address。`mac` 支持 6、8、20 octet 链路层地址，`uuid4` / `uuid5` 的小写规则同时检查 version 和 RFC variant。

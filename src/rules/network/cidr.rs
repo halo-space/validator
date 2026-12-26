@@ -45,6 +45,9 @@ enum Kind {
 
 fn parse(value: &str) -> Option<Kind> {
     let (addr, prefix) = value.split_once('/')?;
+    if !prefix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let prefix = prefix.parse::<u8>().ok()?;
 
     match addr.parse::<IpAddr>().ok()? {

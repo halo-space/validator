@@ -78,19 +78,19 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
             let ident = field.ident.as_ref()?;
             let name = canonical(ident);
             let kind = field_kind(&field.ty, quote!(&self.#ident), &crate_path);
-            Some(quote!(#name => Some(#kind),))
+            Some(quote!(#name => ::core::option::Option::Some(#kind),))
         })
         .collect::<Vec<_>>();
     let kind_declaration = (!struct_checks.is_empty()).then(|| {
         quote! {
-            let field_kind = |field: &str| -> Option<#crate_path::Kind> {
+            let field_kind = |field: &::core::primitive::str| -> ::core::option::Option<#crate_path::Kind> {
                 let root = field
-                    .split(|character| matches!(character, '.' | '['))
+                    .split(|character| ::core::matches!(character, '.' | '['))
                     .next()
                     .unwrap_or(field);
                 match root {
                     #(#kind_arms)*
-                    _ => None,
+                    _ => ::core::option::Option::None,
                 }
             };
         }
@@ -169,7 +169,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         let field_name = canonical(field_ident);
         if access_fields.contains(&field_name) {
             access_arms.push(quote! {
-                #field_name => Some(#crate_path::__private::FieldRef::new(#field_name, &self.#field_ident)),
+                #field_name => ::core::option::Option::Some(#crate_path::__private::FieldRef::new(#field_name, &self.#field_ident)),
             });
         }
     }
@@ -197,12 +197,21 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         });
     }
 
+    let mut lifetime = "__validator".to_owned();
+    while generics
+        .lifetimes()
+        .any(|param| param.lifetime.ident == lifetime.as_str())
+    {
+        lifetime.push('_');
+    }
+    let borrow = syn::Lifetime::new(&format!("'{lifetime}"), name.span());
+
     Ok(quote! {
         impl #impl_generics #crate_path::Validate for #name #ty_generics #where_clause {
             async fn validate(
                 &self,
                 validator: &#crate_path::Validator,
-            ) -> std::result::Result<(), #crate_path::Error> {
+            ) -> ::core::result::Result<(), #crate_path::Error> {
                 let context = validator.__context();
                 <Self as #crate_path::__private::Selective>::__validate_with_context(
                     self,
@@ -214,9 +223,9 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
 
         impl #impl_generics #crate_path::__private::Selective for #name #ty_generics #where_clause {
             fn __declares(
-                value: Option<&Self>,
+                value: ::core::option::Option<&Self>,
                 selector: #crate_path::__private::Selector<'_>,
-            ) -> bool {
+            ) -> ::core::primitive::bool {
                 let (name, selector) = selector.field();
                 match name {
                     #(#declarations)*
@@ -228,29 +237,29 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
                 &self,
                 validator: &#crate_path::Validator,
                 context: &#crate_path::__private::Context<'_>,
-            ) -> std::result::Result<(), #crate_path::Error> {
-                let mut errors = Vec::new();
+            ) -> ::core::result::Result<(), #crate_path::Error> {
+                let mut errors = ::std::vec::Vec::new();
 
                 #(#checks)*
                 #kind_declaration
                 #(#struct_check_calls)*
 
                 if errors.is_empty() {
-                    Ok(())
+                    ::core::result::Result::Ok(())
                 } else {
-                    Err(#crate_path::Error::failed(errors))
+                    ::core::result::Result::Err(#crate_path::Error::failed(errors))
                 }
             }
         }
 
         impl #impl_generics #crate_path::__private::Access for #name #ty_generics #where_clause {
-            fn field<'__validator>(
-                &'__validator self,
-                name: &'__validator str,
-            ) -> Option<#crate_path::__private::FieldRef<'__validator>> {
+            fn field<#borrow>(
+                &#borrow self,
+                name: &#borrow ::core::primitive::str,
+            ) -> ::core::option::Option<#crate_path::__private::FieldRef<#borrow>> {
                 match name {
                     #(#access_arms)*
-                    _ => None,
+                    _ => ::core::option::Option::None,
                 }
             }
         }

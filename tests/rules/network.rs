@@ -329,3 +329,27 @@ async fn canonical_ip_and_socket_rules_keep_distinct_semantics() {
         assert!(matches!(error, Error::UnknownRule { name } if name == rule));
     }
 }
+
+#[tokio::test]
+async fn network_numeric_components_and_uri_fragments() {
+    let v = Validator::new();
+    for (rule, input) in [
+        ("port", "+80"), ("port", "０１"), ("port", "0"), ("port", "65536"),
+        ("hostname_port", "example.com:+80"), ("hostname_port", ":+80"),
+        ("cidr", "10.0.0.0/+8"), ("cidrv4", "10.0.0.0/+8"),
+        ("cidrv6", "::/+32"), ("cidr", "::/129"), ("cidrv4", "10.1.0.0/8"),
+        ("uri", "https://example.org/#bad fragment"), ("uri", "/path#bad\nfragment"),
+        ("uri", "/path#bad\u{7f}fragment"), ("uri", "https://example.org/\0"),
+    ] {
+        let error = v.value(&input, rule).await.unwrap_err();
+        assert_eq!(error.fields().unwrap()[0].rule(), rule, "{input:?}");
+    }
+    for (rule, input) in [
+        ("port", "0001"), ("port", "65535"), ("hostname_port", ":0080"),
+        ("cidr", "10.1.0.0/8"), ("cidrv4", "0.0.0.0/0"),
+        ("cidrv4", "10.1.0.1/32"), ("cidrv6", "::1/0"), ("cidrv6", "::1/128"),
+        ("uri", "/path#good%20fragment"), ("uri", "https://example.org/#ok"),
+    ] {
+        v.value(&input, rule).await.unwrap();
+    }
+}

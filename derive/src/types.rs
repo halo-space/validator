@@ -86,8 +86,8 @@ pub(crate) fn field_kind(ty: &Type, value: TokenStream, crate_path: &TokenStream
         let inner = field_kind(inner, quote!(value), crate_path);
         return quote! {
             match #value {
-                Some(value) => #inner,
-                None => #crate_path::Kind::Option,
+                ::core::option::Option::Some(value) => #inner,
+                ::core::option::Option::None => #crate_path::Kind::Option,
             }
         };
     }

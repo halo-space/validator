@@ -1,0 +1,98 @@
+//! Normalize a map key once, before serde_json can overwrite an earlier entry.
+//! Checked handles recursion, finite floats and f32 decimal precision.
+use serde::ser::{Error as _, Impossible, Serialize, Serializer};
+use serde_json::{Error, Result};
+
+pub(super) struct Key;
+
+fn invalid() -> Error {
+    Error::custom("key must be a string")
+}
+
+macro_rules! scalar {
+    ($($method:ident($ty:ty)),* $(,)?) => {$(
+        fn $method(self, value: $ty) -> Result<String> {
+            Ok(value.to_string())
+        }
+    )*};
+}
+
+macro_rules! unsupported {
+    ($($ty:ident => $method:ident($($arg:ty),*)),* $(,)?) => {$(
+        type $ty = Impossible<String, Error>;
+        fn $method(self, $(_: $arg),*) -> Result<Self::$ty> {
+            Err(invalid())
+        }
+    )*};
+}
+
+impl Serializer for Key {
+    type Ok = String;
+    type Error = Error;
+
+    scalar! {
+        serialize_str(&str), serialize_char(char), serialize_bool(bool),
+        serialize_i8(i8), serialize_i16(i16), serialize_i32(i32), serialize_i64(i64), serialize_i128(i128),
+        serialize_u8(u8), serialize_u16(u16), serialize_u32(u32), serialize_u64(u64), serialize_u128(u128),
+    }
+
+    unsupported! {
+        SerializeSeq => serialize_seq(Option<usize>),
+        SerializeTuple => serialize_tuple(usize),
+        SerializeTupleStruct => serialize_tuple_struct(&'static str, usize),
+        SerializeTupleVariant => serialize_tuple_variant(&'static str, u32, &'static str, usize),
+        SerializeMap => serialize_map(Option<usize>),
+        SerializeStruct => serialize_struct(&'static str, usize),
+        SerializeStructVariant => serialize_struct_variant(&'static str, u32, &'static str, usize),
+    }
+
+    fn serialize_f32(self, value: f32) -> Result<String> {
+        serde_json::to_string(&value)
+    }
+
+    fn serialize_f64(self, value: f64) -> Result<String> {
+        serde_json::to_string(&value)
+    }
+
+    fn serialize_unit_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+    ) -> Result<String> {
+        Ok(variant.to_owned())
+    }
+
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        _: &'static str,
+        value: &T,
+    ) -> Result<String> {
+        value.serialize(self)
+    }
+
+    fn serialize_bytes(self, _: &[u8]) -> Result<String> {
+        Err(invalid())
+    }
+    fn serialize_unit(self) -> Result<String> {
+        Err(invalid())
+    }
+    fn serialize_unit_struct(self, _: &'static str) -> Result<String> {
+        Err(invalid())
+    }
+    fn serialize_none(self) -> Result<String> {
+        Err(invalid())
+    }
+    fn serialize_some<T: Serialize + ?Sized>(self, _: &T) -> Result<String> {
+        Err(invalid())
+    }
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: &T,
+    ) -> Result<String> {
+        Err(invalid())
+    }
+}
