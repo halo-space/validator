@@ -1,5 +1,5 @@
-use crate::core::{Error, Registry};
-use crate::{Field, Kind, Rule, Signature, Value};
+use crate::core::{Error, Outcome, Registry, Run, Runner};
+use crate::{Field, Kind, Signature, Value};
 
 #[derive(Clone, Copy, Debug)]
 enum Condition {
@@ -21,7 +21,7 @@ enum Condition {
 #[derive(Debug)]
 struct Check(Condition);
 
-impl Rule for Check {
+impl Runner for Check {
     fn signature(&self) -> Signature {
         match self.0 {
             Condition::RequiredIf
@@ -58,7 +58,13 @@ impl Rule for Check {
         Ok(())
     }
 
-    async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+    fn check<'a>(&'a self, field: &'a Field<'a>) -> Run<'a> {
+        Box::pin(async move { self.evaluate(field) })
+    }
+}
+
+impl Check {
+    fn evaluate(&self, field: &Field<'_>) -> Result<Outcome, Error> {
         let required = field.value().required();
         let any_satisfies_required =
             || fields(field).any(|value| value.is_some_and(Value::required));
@@ -67,9 +73,13 @@ impl Rule for Check {
         let all_fail_required = || fields(field).all(|value| !value.is_some_and(Value::required));
 
         Ok(match self.0 {
-            Condition::RequiredIf | Condition::SkipUnless => {
-                !conditions_match(field, self.0, true)? || required
+            Condition::SkipUnless => {
+                if !conditions_match(field, self.0, true)? {
+                    return Ok(Outcome::Stop);
+                }
+                required
             }
+            Condition::RequiredIf => !conditions_match(field, self.0, true)? || required,
             Condition::RequiredUnless => conditions_match(field, self.0, false)? || required,
             Condition::RequiredWith => !any_satisfies_required() || required,
             Condition::RequiredWithAll => !all_satisfy_required() || required,
@@ -81,7 +91,8 @@ impl Rule for Check {
             Condition::ExcludedWithAll => !all_satisfy_required() || !required,
             Condition::ExcludedWithout => !any_fails_required() || !required,
             Condition::ExcludedWithoutAll => !all_fail_required() || !required,
-        })
+        }
+        .into())
     }
 }
 

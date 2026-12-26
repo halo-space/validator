@@ -1,5 +1,5 @@
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::format_ident;
 use syn::Type;
 
 use super::model::{DiveAttr, GeneratedChecks, ParamAttr, RuleAttr};
@@ -380,7 +380,11 @@ fn build_preflight(
 }
 
 fn next_ident(prefix: &str, index: &mut usize) -> syn::Ident {
-    let ident = format_ident!("__validator_{prefix}_{}", *index);
+    let ident = format_ident!(
+        "__validator_{prefix}_{}",
+        *index,
+        span = proc_macro2::Span::mixed_site()
+    );
     *index += 1;
     ident
 }

@@ -1,7 +1,3 @@
-use std::sync::OnceLock;
-
-use regex::Regex;
-
 use crate::{Field, Rule};
 
 #[derive(Debug)]
@@ -17,14 +13,27 @@ impl Rule for Email {
 }
 
 fn valid(value: &str) -> bool {
-    if value.len() > 254 || !pattern().is_match(value) {
+    if value.len() > 254 {
         return false;
     }
 
     let Some((local, domain)) = value.split_once('@') else {
         return false;
     };
-    if local.len() > 64 || local.starts_with('.') || local.ends_with('.') || local.contains("..") {
+    if local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || local.chars().any(|ch| {
+            ch.is_whitespace()
+                || ch.is_control()
+                || matches!(
+                    ch,
+                    '(' | ')' | '<' | '>' | '[' | ']' | ':' | ';' | ',' | '\\' | '"'
+                )
+        })
+    {
         return false;
     }
 
@@ -48,11 +57,4 @@ fn valid(value: &str) -> bool {
     }
 
     count >= 2
-}
-
-fn pattern() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| {
-        Regex::new(r"^[^\s@]+@[^\s@]+\.[^\s@]+$").expect("email regex must compile")
-    })
 }

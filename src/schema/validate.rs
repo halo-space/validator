@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value as JsonValue;
 
-use crate::core::Context;
+use crate::core::{Context, Flow};
 use crate::target::FieldTarget;
 use crate::{Error, FieldError, Params, Value, field_error};
 
@@ -61,19 +61,20 @@ impl<'a> Frame<'a> {
 
             let children = raw.zip(field.children.declared());
             if !field.group.is_empty() {
-                if let Some((JsonValue::Array(values), scope)) = children {
+                let flow = if let Some((JsonValue::Array(values), scope)) = children {
                     let items = Collection::new(values, scope);
                     field
                         .group
-                        .execute_with_fields_and_items(
-                            errors, target, value, context, &access, &items,
-                        )
-                        .await?;
+                        .execute_spec_with_items(errors, target, value, context, &access, &items)
+                        .await?
                 } else {
                     field
                         .group
-                        .execute_with_fields(errors, target, value, context, &access)
-                        .await?;
+                        .execute_spec(errors, target, value, context, &access)
+                        .await?
+                };
+                if flow == Flow::Stop {
+                    continue;
                 }
             }
             if let Some((value, scope)) = children {

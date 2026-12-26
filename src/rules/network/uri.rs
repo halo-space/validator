@@ -13,7 +13,7 @@ impl Rule for Uri {
 }
 
 fn valid(value: &str) -> bool {
-    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if super::invalid_text(value) {
         return false;
     }
     let value = value.split_once('#').map_or(value, |(value, _)| value);

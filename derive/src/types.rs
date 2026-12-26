@@ -1,5 +1,4 @@
 use proc_macro2::TokenStream;
-use quote::quote;
 use syn::{GenericArgument, PathArguments, Type, TypeArray, TypeReference};
 
 pub(crate) fn is_option(ty: &Type) -> bool {

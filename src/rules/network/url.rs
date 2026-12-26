@@ -14,7 +14,7 @@ impl Rule for Url {
 }
 
 pub(super) fn parse(value: &str) -> Option<ParsedUrl> {
-    if value.is_empty() || value.chars().any(char::is_whitespace) {
+    if super::invalid_text(value) {
         return None;
     }
 

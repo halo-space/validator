@@ -353,3 +353,25 @@ async fn network_numeric_components_and_uri_fragments() {
         v.value(&input, rule).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn url_rules_reject_controls_before_parser_normalization() {
+    let v = Validator::new();
+    for rule in ["url", "uri", "http", "https"] {
+        for ch in ['\0', '\u{1f}', '\u{7f}', '\u{80}', '\n', '\t', '\u{2003}'] {
+            for input in [
+                format!("{ch}https://example.org/"),
+                format!("https://example.org/a{ch}b"),
+                format!("https://example.org/#end{ch}"),
+            ] {
+                assert!(
+                    matches!(v.value(&input, rule).await, Err(Error::Failed(_))),
+                    "{rule} {input:?}"
+                );
+            }
+        }
+        v.value(&"https://example.org/a%20b#ok%0A", rule)
+            .await
+            .unwrap();
+    }
+}

@@ -21,7 +21,11 @@
 
 原生布尔值、JSON 和 Schema 共用布尔语义。`false` 和 `true` 都满足 `required`，只有 `false` 是默认值并会被 `omitempty` 跳过。缺失字段和 `null` 不满足 `required`。跨字段存在性检查同样遵循此约定。
 
-`omitempty` 在表达式、别名和 Schema 中都不接受参数。`datetime` 的日期、时间和时区各分量均要求 ASCII 数字，正负号只能出现在时区偏移开头。
+`omitempty` 在表达式、别名和 Schema 中都不接受参数。字段为空时，`omitempty` 跳过后续规则和子树。`skip_unless` 在任一键值条件不匹配时执行相同的跳过操作，全部匹配时要求字段有值。参数预检和 Schema 字段类型检查仍然生效。
+
+`email` 拒绝空白和控制字符，@ 前的部分不允许逗号、尖括号、引号等分隔符，支持加号和 Unicode 字符。`url`、`uri`、`http` 和 `https` 在解析前检查整个输入，包括片段，拒绝原始空白和控制字符。百分号编码的 `%20` 和 `%0A` 可用于路径。
+
+`datetime` 的日期、时间和时区各分量均要求 ASCII 数字，正负号只能出现在时区偏移开头。
 
 ## 参数签名
 
@@ -37,8 +41,8 @@
 | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` | 可选 `value`；有序时间规则可以省略 | 字符串、集合、数值及受支持的时间比较 |
 | `eq_ignore_case`, `ne_ignore_case` | 必填 `value` | 字符串 |
 | `*_field`, `fieldcontains`, `fieldexcludes` | 一个名为 `compare` 的目标字段 | derive 和 Schema 字段上下文 |
-| `required_if`, `required_unless`, `excluded_if`, `excluded_unless` | 一个或多个 `field=value` | derive 和 Schema 字段上下文 |
-| `required_with*`, `required_without*`, `excluded_with*`, `excluded_without*`, `skip_unless` | 一个或多个字段名 | derive 和 Schema 字段上下文 |
+| `required_if`, `required_unless`, `excluded_if`, `excluded_unless`, `skip_unless` | 一个或多个 `field=value` | derive 和 Schema 字段上下文 |
+| `required_with*`, `required_without*`, `excluded_with*`, `excluded_without*` | 一个或多个字段名 | derive 和 Schema 字段上下文 |
 | `unique` | 可选字段列表 `fields` | 集合；参数化形式要求元素字段访问 |
 | `oneof`, `oneofci`, `noneof`, `noneofci` | 一个或多个 `values` | 字符串、`int`、`uint` |
 | `contains*`, `excludes*`, `startswith`, `endswith`, `startsnotwith`, `endsnotwith` | 必填 `value` | 字符串 |

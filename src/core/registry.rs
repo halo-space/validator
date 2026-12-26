@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::spec::{Expr, parse_expression};
-use super::{Error, Rule};
+use super::{Error, Runner};
 use crate::rules::Handler;
 
 #[derive(Clone)]
@@ -44,7 +44,7 @@ impl Registry {
 
     pub(crate) fn rule<R>(&mut self, name: impl Into<String>, rule: R) -> Result<(), Error>
     where
-        R: Rule + 'static,
+        R: Runner + 'static,
     {
         self.handler(name.into(), Handler::Erased(Arc::new(rule)))
     }

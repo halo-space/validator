@@ -432,9 +432,14 @@ field values by type; `*_with` / `*_without` check whether sibling fields are
 present and non-empty. The `_all` variants require all referenced fields to
 match the condition; the non-`_all` field-list variants trigger when any
 referenced field matches the condition. `excluded_*` rules require the current
-field to be empty when their condition is triggered. `skip_unless` follows Go's
-current behavior: when all keyed conditions match, the current field is
-required; otherwise the rule passes.
+field to be empty when their condition is triggered.
+
+When all conditions match, `skip_unless` requires the current field and continues
+with the remaining rules. If any condition fails to match, it skips the rest
+of the field, including collection items and nested fields. Earlier errors
+remain and sibling fields are still checked unless fail-fast has triggered.
+Use `required_if` to make only the presence check conditional.
+
 Use the quoted string `"null"` when an `*_if` or `*_unless` condition should
 match a missing or `Option::None` sibling, including typed numeric fields.
 

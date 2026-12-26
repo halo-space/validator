@@ -1,8 +1,10 @@
-use crate::core::{Access, Context, Error, Field, FieldError, FieldParts, Items, Params, Value};
+use crate::core::{
+    Access, Context, Error, Field, FieldError, FieldParts, Items, Outcome, Params, Value,
+};
 use crate::field_error;
 use crate::target::FieldTarget;
 
-use super::model::{Action, Check, CheckOutput, FieldMeta, Flow, Group, Leaf, Scope};
+use super::model::{Action, Check, FieldMeta, Flow, Group, Leaf, Scope};
 
 impl Group {
     pub(crate) fn prepare<V: Value>(&self) -> Result<(), Error> {
@@ -81,33 +83,6 @@ impl Group {
         Ok(flow)
     }
 
-    pub(crate) async fn execute_with_fields<V: Value, A: Access>(
-        &self,
-        errors: &mut Vec<FieldError>,
-        target: FieldTarget<'_>,
-        value: &V,
-        context: &Context<'_>,
-        access: &A,
-    ) -> Result<(), Error> {
-        self.execute_spec(errors, target, value, context, access)
-            .await
-            .map(|_| ())
-    }
-
-    pub(crate) async fn execute_with_fields_and_items<V: Value, A: Access, I: Items>(
-        &self,
-        errors: &mut Vec<FieldError>,
-        target: FieldTarget<'_>,
-        value: &V,
-        context: &Context<'_>,
-        access: &A,
-        items: &I,
-    ) -> Result<(), Error> {
-        self.execute_spec_with_items(errors, target, value, context, access, items)
-            .await
-            .map(|_| ())
-    }
-
     async fn run<V: Value>(
         &self,
         errors: &mut Vec<FieldError>,
@@ -129,29 +104,31 @@ impl Group {
                     params,
                     handler,
                 }) => {
-                    if !self
-                        .rule_passes(target, value, context, params, handler, scope)
+                    match self
+                        .evaluate_rule(target, value, context, params, handler, scope)
                         .await?
                     {
-                        errors.push(field_error(
+                        Outcome::Pass => {}
+                        Outcome::Stop => return Ok(Flow::Stop),
+                        Outcome::Fail => errors.push(field_error(
                             target.target,
                             value.kind(),
                             display.unwrap_or(name),
                             name,
                             params.clone(),
-                        ));
+                        )),
                     }
                 }
                 Action::Any { checks, reason } => {
                     let mut passes = false;
                     for check in checks {
                         match self.evaluate(target, value, check, context, scope).await? {
-                            CheckOutput::Pass => {
+                            Outcome::Pass => {
                                 passes = true;
                                 break;
                             }
-                            CheckOutput::Fail => {}
-                            CheckOutput::Stop => return Ok(Flow::Stop),
+                            Outcome::Fail => {}
+                            Outcome::Stop => return Ok(Flow::Stop),
                         }
                     }
 
@@ -184,42 +161,34 @@ impl Group {
         check: &Check,
         context: &Context<'_>,
         scope: Scope<'_>,
-    ) -> Result<CheckOutput, Error> {
+    ) -> Result<Outcome, Error> {
         match check {
             Check::Direct(Leaf::OmitEmpty) => Ok(if value.is_empty_value() {
-                CheckOutput::Stop
+                Outcome::Stop
             } else {
-                CheckOutput::Pass
+                Outcome::Pass
             }),
             Check::Direct(Leaf::Rule {
-                name: _,
-                params,
-                handler,
-            }) => Ok(
-                if self
-                    .rule_passes(target, value, context, params, handler, scope)
-                    .await?
-                {
-                    CheckOutput::Pass
-                } else {
-                    CheckOutput::Fail
-                },
-            ),
+                params, handler, ..
+            }) => {
+                self.evaluate_rule(target, value, context, params, handler, scope)
+                    .await
+            }
             Check::Alias { name: _, group } => {
                 let mut errors = Vec::new();
                 let flow = Box::pin(group.run(&mut errors, target, value, context, scope)).await?;
                 if flow == Flow::Stop && errors.is_empty() {
-                    Ok(CheckOutput::Stop)
+                    Ok(Outcome::Stop)
                 } else if errors.is_empty() {
-                    Ok(CheckOutput::Pass)
+                    Ok(Outcome::Pass)
                 } else {
-                    Ok(CheckOutput::Fail)
+                    Ok(Outcome::Fail)
                 }
             }
         }
     }
 
-    async fn rule_passes<V: Value>(
+    async fn evaluate_rule<V: Value>(
         &self,
         target: &FieldMeta<'_>,
         value: &V,
@@ -227,9 +196,9 @@ impl Group {
         params: &Params,
         handler: &crate::rules::Handler,
         scope: Scope<'_>,
-    ) -> Result<bool, Error> {
+    ) -> Result<Outcome, Error> {
         if value.is_none() && !handler.runner().validates_none() {
-            return Ok(true);
+            return Ok(Outcome::Pass);
         }
 
         let field = Field::for_validation(

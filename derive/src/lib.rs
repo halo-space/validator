@@ -1,3 +1,10 @@
+// Keep generated locals hygienic. Interpolated callback paths retain their caller spans.
+macro_rules! quote {
+    ($($tokens:tt)*) => {
+        ::quote::quote_spanned!(::proc_macro2::Span::mixed_site()=> $($tokens)*)
+    };
+}
+
 mod access;
 mod crate_path;
 mod generate;
@@ -9,7 +16,6 @@ mod types;
 mod validate;
 
 use proc_macro::TokenStream;
-use quote::quote;
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{Data, DeriveInput, Fields, LitStr, parse_macro_input};
 

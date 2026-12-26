@@ -44,7 +44,11 @@ Current built-in rules:
 
 Native, JSON and schema booleans share the same presence semantics. Both `true` and `false` satisfy `required`. Only `false` is the default and is skipped by `omitempty`. Missing fields and `null` fail `required`. Cross-field presence checks follow the same convention.
 
-The `omitempty` control accepts no parameters, including inside aliases and schemas. The `datetime` rule requires ASCII digits in each date, time and offset component. A sign is allowed only at the start of the offset.
+The `omitempty` control accepts no parameters, including inside aliases and schemas. An empty value skips the remaining rules and the subtree for that field. `skip_unless` skips the same work if any key-value condition does not match and requires the field when all match. Parameter preflight and schema field type checks still apply.
+
+`email` rejects whitespace and control characters. The local part rejects separators such as commas, angle brackets and quotes. Plus signs and Unicode are supported. `url`, `uri`, `http` and `https` reject raw whitespace and control characters anywhere in the input, including fragments, before parsing. Percent-encoded sequences such as `%20` and `%0A` are allowed in paths.
+
+The `datetime` rule requires ASCII digits in each date, time and offset component. A sign is allowed only at the start of the offset.
 
 ## Parameter Signatures
 
@@ -61,8 +65,8 @@ data-dependent short-circuiting.
 | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` | optional `value`; ordered time rules may omit it | strings, collections, numeric values, and supported time comparisons |
 | `eq_ignore_case`, `ne_ignore_case` | required `value` | strings |
 | `*_field`, `fieldcontains`, `fieldexcludes` | one target field named `compare` | derive and Schema field contexts |
-| `required_if`, `required_unless`, `excluded_if`, `excluded_unless` | one or more `field=value` pairs | derive and Schema field contexts |
-| `required_with*`, `required_without*`, `excluded_with*`, `excluded_without*`, `skip_unless` | one or more field names | derive and Schema field contexts |
+| `required_if`, `required_unless`, `excluded_if`, `excluded_unless`, `skip_unless` | one or more `field=value` pairs | derive and Schema field contexts |
+| `required_with*`, `required_without*`, `excluded_with*`, `excluded_without*` | one or more field names | derive and Schema field contexts |
 | `unique` | optional field list `fields` | collections; parameterized form requires element field access |
 | `oneof`, `oneofci`, `noneof`, `noneofci` | one or more `values` | strings, `int`, and `uint` |
 | `contains*`, `excludes*`, `startswith`, `endswith`, `startsnotwith`, `endsnotwith` | required `value` | strings |

@@ -346,7 +346,9 @@ struct Post {
 }
 ```
 
-当前支持 `required_if`、`required_unless`、`skip_unless`、`required_with`、`required_with_all`、`required_without`、`required_without_all`、`excluded_if`、`excluded_unless`、`excluded_with`、`excluded_with_all`、`excluded_without`、`excluded_without_all`，用于 derive 和 Schema 校验。`*_if` / `*_unless` 会按字段类型比较同级字段值；`*_with` / `*_without` 会判断同级字段是否存在且非空。带 `_all` 的变体要求所有引用字段都满足条件；不带 `_all` 的字段列表变体只要任一引用字段满足条件就会触发。`excluded_*` 规则在条件触发时要求当前字段为空。`skip_unless` 按 Go 当前行为实现：所有键值条件都匹配时，当前字段必须有值；否则该规则通过。
+当前支持 `required_if`、`required_unless`、`skip_unless`、`required_with`、`required_with_all`、`required_without`、`required_without_all`、`excluded_if`、`excluded_unless`、`excluded_with`、`excluded_with_all`、`excluded_without`、`excluded_without_all`，用于 derive 和 Schema 校验。`*_if` / `*_unless` 会按字段类型比较同级字段值；`*_with` / `*_without` 会判断同级字段是否存在且非空。带 `_all` 的变体要求所有引用字段都满足条件；不带 `_all` 的字段列表变体只要任一引用字段满足条件就会触发。`excluded_*` 规则在条件触发时要求当前字段为空。
+
+`skip_unless` 在所有条件都匹配时要求当前字段有值，并继续执行后续规则。任一条件不匹配时，跳过该字段剩余规则、集合项和嵌套字段。已有错误会保留，未触发快速失败时仍会校验同级字段。若只想让必填检查受条件控制，请使用 `required_if`。
 
 当 `*_if` 或 `*_unless` 需要匹配缺失字段或 `Option::None` 时，使用带引号的字符串 `"null"`；有明确数值类型的字段也使用同一哨兵。
 

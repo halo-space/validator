@@ -88,3 +88,25 @@ async fn repeated_dynamic_regex_validation_preserves_errors() {
 
     assert_eq!(first, second);
 }
+
+#[tokio::test]
+async fn email_rejects_controls_and_unquoted_local_separators() {
+    let v = Validator::new();
+    for ch in [
+        '\0', '\u{1f}', '\u{7f}', '\u{80}', '\n', '@', ',', ':', ';', '<', '>', '[', ']', '(', ')',
+        '\\', '"',
+    ] {
+        let input = format!("a{ch}b@example.org");
+        assert!(
+            matches!(v.value(&input, "email").await, Err(Error::Failed(_))),
+            "{input:?}"
+        );
+    }
+    for input in [
+        "a.b+tag@example.org",
+        "用户@例子.中国",
+        "a!#$%&'*+-/=?^_`{|}~@example.org",
+    ] {
+        v.value(&input, "email").await.unwrap();
+    }
+}

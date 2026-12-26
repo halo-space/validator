@@ -1,5 +1,4 @@
 use proc_macro2::TokenStream;
-use quote::quote;
 use syn::Type;
 
 use super::model::{DiveAttr, RuleAttr};

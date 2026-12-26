@@ -120,12 +120,6 @@ pub(crate) enum Flow {
     Stop,
 }
 
-pub(super) enum CheckOutput {
-    Pass,
-    Fail,
-    Stop,
-}
-
 pub(super) struct TypeValue {
     pub(super) kind: Kind,
 }

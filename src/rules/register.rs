@@ -3,7 +3,7 @@ use super::format;
 #[cfg(feature = "network")]
 use super::network;
 use super::{choice, collection, compare, field, required, size, string};
-use crate::core::{Error, Registry};
+use crate::core::{Error, Outcome, Registry};
 use choice::{NoneOf, NoneOfCi, OneOf, OneOfCi};
 use collection::Unique;
 use compare::{Eq, EqIgnoreCase, Gt, Gte, Lt, Lte, Ne, NeIgnoreCase};
@@ -53,9 +53,9 @@ macro_rules! handlers {
                 }
             }
 
-            pub(crate) async fn check(&self, field: &crate::Field<'_>) -> Result<bool, Error> {
+            pub(crate) async fn check(&self, field: &crate::Field<'_>) -> Result<Outcome, Error> {
                 match self {
-                    $(Self::$name => crate::Rule::check(&$name, field).await,)+
+                    $(Self::$name => crate::Rule::check(&$name, field).await.map(Outcome::from),)+
                     Self::Erased(rule) => rule.check(field).await,
                 }
             }

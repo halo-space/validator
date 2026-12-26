@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.11" }
+halo = { package = "halo-validator", version = "=0.5.12" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -72,6 +72,12 @@ struct Settings {
 `enabled == false` 会通过 `required`。如果要判断字段是否为默认值，使用 `isdefault`。
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
+
+### 升级到 0.5.12
+
+- `#[validate(skip_unless(status = "published"), min = 3)]` 只在已发布时要求字段有值并检查最小长度。其他状态会跳过当前字段的后续规则、集合项和子树。若仍需在其他状态检查长度，请改用 `required_if(status = "published")`。
+- Schema 中 `omitempty` 命中时也会跳过子树。例如空对象不再触发其内部字段的必填错误。已有错误会保留，参数预检和当前字段的类型检查仍然生效。
+- 邮箱和 URL 规则拒绝原始控制字符。邮箱本地部分也会拒绝逗号、尖括号等分隔符。结构体回调可以直接命名为 `valid`、`context` 或 `errors`。
 
 ## 3. 常用规则
 

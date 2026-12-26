@@ -25,3 +25,8 @@ pub(super) use url::Url;
 pub(super) use uuid::{
     Uuid, Uuid3, Uuid3Rfc4122, Uuid4, Uuid4Rfc4122, Uuid5, Uuid5Rfc4122, UuidRfc4122,
 };
+
+// Inspect raw text before parsing can normalize characters or discard a fragment.
+fn invalid_text(value: &str) -> bool {
+    value.is_empty() || value.chars().any(|c| c.is_whitespace() || c.is_control())
+}

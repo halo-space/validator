@@ -64,14 +64,26 @@ pub trait Rule: Send + Sync {
     fn check(&self, field: &Field<'_>) -> impl Future<Output = Result<bool, Error>> + Send;
 }
 
+// Only internal control rules can stop the current field. Public rules return bool.
+pub(crate) enum Outcome {
+    Pass,
+    Fail,
+    Stop,
+}
+
+impl From<bool> for Outcome {
+    fn from(passed: bool) -> Self {
+        if passed { Self::Pass } else { Self::Fail }
+    }
+}
+
+pub(crate) type Run<'a> = Pin<Box<dyn Future<Output = Result<Outcome, Error>> + Send + 'a>>;
+
 pub(crate) trait Runner: Send + Sync {
     fn signature(&self) -> Signature;
     fn validate_params(&self, field: &Field<'_>) -> Result<(), Error>;
     fn validates_none(&self) -> bool;
-    fn check<'a>(
-        &'a self,
-        field: &'a Field<'a>,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, Error>> + Send + 'a>>;
+    fn check<'a>(&'a self, field: &'a Field<'a>) -> Run<'a>;
 }
 
 impl<T: Rule> Runner for T {
@@ -84,10 +96,7 @@ impl<T: Rule> Runner for T {
     fn validates_none(&self) -> bool {
         Rule::validates_none(self)
     }
-    fn check<'a>(
-        &'a self,
-        field: &'a Field<'a>,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, Error>> + Send + 'a>> {
-        Box::pin(Rule::check(self, field))
+    fn check<'a>(&'a self, field: &'a Field<'a>) -> Run<'a> {
+        Box::pin(async move { Rule::check(self, field).await.map(Outcome::from) })
     }
 }
