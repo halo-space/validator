@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::core::{CAPACITY, Cache, Context, Expr, Group, Paths, Registry};
 use crate::schema::Tree;
@@ -8,6 +8,7 @@ mod cache;
 mod compiled;
 mod derive;
 mod metrics;
+mod schema;
 
 use metrics::Metrics;
 
@@ -41,7 +42,8 @@ pub mod valid {
 pub mod __private {
     pub use super::derive::Plan;
     pub use crate::core::{
-        Access, Context, FieldRef, Projection, RawParams, Resolve, Segment, Selector, Spec,
+        Access, Context, FieldRef, Map, Projection, RawParams, Resolve, Segment, Select, Selector,
+        Spec,
     };
     pub use crate::target::{FieldTarget, Path};
     pub use crate::traits::Selective;
@@ -191,8 +193,7 @@ pub struct Validator {
     expression_cache: Cache<Arc<str>, Vec<Expr>>,
     compiled_cache: Cache<Arc<str>, Group>,
     spec_cache: Cache<cache::SpecKey, Group>,
-    schema_cache: OnceLock<Arc<Tree>>,
-    schema_gate: std::sync::Mutex<()>,
+    schema_cache: schema::Cache,
     metrics: Metrics,
 }
 
@@ -242,8 +243,7 @@ impl Validator {
             expression_cache: Cache::new(cache.expression),
             compiled_cache: Cache::new(cache.compiled),
             spec_cache: Cache::new(cache.spec),
-            schema_cache: OnceLock::new(),
-            schema_gate: std::sync::Mutex::new(()),
+            schema_cache: schema::Cache::default(),
             metrics: Metrics::default(),
         }
     }
@@ -298,7 +298,7 @@ impl Validator {
         S: AsRef<str>,
     {
         let paths = Paths::new(fields);
-        let fields = paths.index();
+        let fields = paths.index().with_keys();
         let context = Context::partial(&fields).fail_fast(self.config.fail_fast);
         let result = value.__validate_with_context(self, &context).await;
         fields.finish(value, result, self.config.fail_fast)
@@ -356,6 +356,8 @@ impl Validator {
 
     /// Compiles the bound schema and checks rule parameters without validating data.
     /// With schema caching disabled, later checks compile the schema again.
+    /// Recursive initialization of this validator on the same thread returns
+    /// [Error::InvalidSchema]. A failed attempt can be retried.
     pub fn prepare(&self) -> Result<(), Error> {
         self.schema_tree().map(|_| ())
     }

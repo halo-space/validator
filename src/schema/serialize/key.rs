@@ -47,7 +47,7 @@ impl Serializer for Key {
     }
 
     fn serialize_f32(self, value: f32) -> Result<String> {
-        serde_json::to_string(&super::decimal(value)?)
+        super::decimal(value)
     }
 
     fn serialize_f64(self, value: f64) -> Result<String> {

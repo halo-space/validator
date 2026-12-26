@@ -10,15 +10,18 @@ use super::value::Field;
 
 type Entry<'a> = (&'a str, Field<'a>);
 
-/// Traverse the compiled slice directly. Only rules that read many
-/// distinct siblings need a full row index.
+// Positions in the two sorted schema slices are stable across rows.
+// Allocate a page only when a rule actually reads one of its fields.
+const PAGE: usize = 32;
+type Page<'a> = OnceLock<Box<[OnceLock<Field<'a>>; PAGE]>>;
+
 pub(super) struct Row<'a> {
     scope: &'a Scope,
     object: Option<&'a Map<String, Value>>,
     // Access::field lends stable references, including across awaits.
-    // Keep small sibling sets inline. For larger sets reuse a sorted row.
+    // Keep the first four distinct siblings inline.
     inline: [OnceLock<Entry<'a>>; 4],
-    rest: OnceLock<Vec<Entry<'a>>>,
+    rest: OnceLock<Vec<Page<'a>>>,
 }
 
 impl<'a> Row<'a> {
@@ -44,8 +47,12 @@ impl<'a> Row<'a> {
                 break;
             }
         }
-        if let Some(entries) = self.rest.get_mut() {
-            Self::fill(self.scope, object, entries);
+        if let Some(pages) = self.rest.get_mut() {
+            for page in pages.iter_mut().filter_map(OnceLock::get_mut) {
+                for slot in page.iter_mut() {
+                    slot.take();
+                }
+            }
         }
     }
 
@@ -60,33 +67,26 @@ impl<'a> Row<'a> {
         })
     }
 
-    fn fill(scope: &'a Scope, object: &'a Map<String, Value>, entries: &mut Vec<Entry<'a>>) {
-        entries.clear();
-        entries.extend(
-            scope
-                .fields
-                .iter()
-                .map(|(name, field)| (name.as_str(), Field::new(object.get(name), field.ty))),
-        );
-        entries.extend(scope.paths.iter().map(|(name, path)| {
-            (
-                name.as_str(),
-                Field::new(resolve(object, &path.segments), path.ty),
-            )
-        }));
+    fn position(&self, name: &str) -> Option<usize> {
+        let paths = &self.scope.paths;
+        if let Ok(index) = paths.binary_search_by(|(key, _)| key.as_str().cmp(name)) {
+            return Some(index);
+        }
+        self.scope
+            .fields
+            .binary_search_by(|(key, _)| key.as_str().cmp(name))
+            .ok()
+            .map(|i| paths.len() + i)
     }
 
-    fn lookup(&self, name: &str) -> Option<Entry<'a>> {
-        let object = self.object?;
-        if let Some((key, path)) = self.scope.paths.get_key_value(name) {
-            return Some((key, Field::new(resolve(object, &path.segments), path.ty)));
+    fn lookup(&self, index: usize) -> Entry<'a> {
+        let object = self.object.expect("loaded row");
+        let paths = &self.scope.paths;
+        if let Some((key, path)) = paths.get(index) {
+            return (key, Field::new(resolve(object, &path.segments), path.ty));
         }
-        let fields = &self.scope.fields;
-        let index = fields
-            .binary_search_by(|(key, _)| key.as_str().cmp(name))
-            .ok()?;
-        let (key, field) = &fields[index];
-        Some((key, Field::new(object.get(key), field.ty)))
+        let (key, field) = &self.scope.fields[index - paths.len()];
+        (key, Field::new(object.get(key), field.ty))
     }
 
     fn get(&self, name: &str) -> Option<&Field<'a>> {
@@ -94,7 +94,7 @@ impl<'a> Row<'a> {
             let entry = match slot.get() {
                 Some(entry) => entry,
                 None => {
-                    let item = self.lookup(name)?;
+                    let item = self.lookup(self.position(name)?);
                     slot.get_or_init(|| item)
                 }
             };
@@ -102,13 +102,13 @@ impl<'a> Row<'a> {
                 return Some(&entry.1);
             }
         }
-        let entries = self.rest.get_or_init(|| {
-            let mut entries = Vec::with_capacity(self.scope.fields.len() + self.scope.paths.len());
-            Self::fill(self.scope, self.object.expect("loaded row"), &mut entries);
-            entries
+        let index = self.position(name)?;
+        let pages = self.rest.get_or_init(|| {
+            let count = self.scope.paths.len() + self.scope.fields.len();
+            (0..count.div_ceil(PAGE)).map(|_| OnceLock::new()).collect()
         });
-        let (fields, paths) = entries.split_at(self.scope.fields.len());
-        find(paths, name).or_else(|| find(fields, name))
+        let page = pages[index / PAGE].get_or_init(Box::default);
+        Some(page[index % PAGE].get_or_init(|| self.lookup(index).1))
     }
 }
 
@@ -116,11 +116,4 @@ impl Access for Row<'_> {
     fn field<'a>(&'a self, name: &'a str) -> Option<FieldRef<'a>> {
         self.get(name).map(|value| FieldRef::new(name, value))
     }
-}
-
-fn find<'a, 'data>(values: &'a [Entry<'data>], name: &str) -> Option<&'a Field<'data>> {
-    values
-        .binary_search_by(|(candidate, _)| candidate.cmp(&name))
-        .ok()
-        .map(|index| &values[index].1)
 }

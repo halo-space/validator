@@ -49,14 +49,15 @@ impl<'a> Frame<'a> {
         for (i, (name, field, value)) in access.fields(self.field).enumerate() {
             let target = FieldTarget::new(path, name);
             let raw = value.raw().filter(|v| !v.is_null());
-            if let Some(error) = raw.and_then(Value::__input_error) {
-                return Err(error);
-            }
             if let (Some(ty), Some(raw)) = (field.ty, raw)
                 && !ty.matches(raw)
             {
                 type_error(context, errors, target, raw, ty.name())?;
                 continue;
+            }
+
+            if let Some(error) = raw.and_then(Value::__input_error) {
+                return Err(error);
             }
 
             let children = raw.zip(field.children.declared());
@@ -147,13 +148,18 @@ impl<'a> Frame<'a> {
     }
 }
 
-fn type_error(
+pub(super) fn type_error(
     context: &Context<'_>,
     errors: &mut Vec<FieldError>,
     target: FieldTarget<'_>,
     raw: &JsonValue,
     expected: &str,
 ) -> Result<(), Error> {
+    // Roots and array rows can fail their object check before field traversal.
+    // A number outside the supported range is invalid input at every position.
+    if let Some(error) = raw.__input_error() {
+        return Err(error);
+    }
     let mut params = Params::new();
     params.insert("expected", expected);
     errors.push(field_error(

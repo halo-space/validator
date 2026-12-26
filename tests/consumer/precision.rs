@@ -136,3 +136,31 @@ async fn arbitrary_precision_rejects_overflow_inside_unselected_arrays() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn json_out_of_range_precedes_object_type_errors_at_root_and_in_arrays() {
+    let schema = Schema::from_json(r#"{"fields":{"rows":{"type":"array","fields":{}}}}"#).unwrap();
+    for fast in [false, true] {
+        let v = Validator::with_schema(Config::new().fail_fast(fast).bind(schema.clone()));
+        for text in [
+            "1e400",
+            "-1e400",
+            "340282366920938463463374607431768211456",
+            "-170141183460469231731687303715884105729",
+        ] {
+            let n: Json = serde_json::from_str(text).unwrap();
+            for data in [json!({"rows":[{},n]}), n] {
+                for result in [v.check_map(&data).await, v.check_serde(&data).await] {
+                    assert!(
+                        matches!(result, Err(Error::InvalidData { .. })),
+                        "{data}: {result:?}"
+                    );
+                }
+            }
+        }
+        for data in [json!(42), json!({"rows":[{},42]})] {
+            let err = v.check_map(&data).await.unwrap_err();
+            assert_eq!(err.fields().unwrap()[0].rule(), "type");
+        }
+    }
+}

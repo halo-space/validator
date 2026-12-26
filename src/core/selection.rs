@@ -1,4 +1,7 @@
 mod indices;
+mod map;
+
+pub use map::{Keys, Map, Select};
 
 use indices::parse_index;
 use std::collections::HashMap;
@@ -46,6 +49,7 @@ pub(crate) struct Fields<'a> {
     // Only sparse multi-index requests need a secondary index. Each
     // (parent, index) occurs once, even with several selected descendants.
     indices: OnceLock<Vec<(usize, usize)>>,
+    keys: Vec<(usize, &'a str)>,
     ordered: Vec<(&'a str, usize)>,
 }
 
@@ -108,9 +112,23 @@ impl<'a> Fields<'a> {
         Self {
             edges,
             indices: OnceLock::new(),
+            keys: Vec::new(),
             nodes,
             ordered,
         }
+    }
+
+    // Only partial needs grouped map keys. Single-key branches already
+    // carry their label inline and need no extra storage.
+    pub(crate) fn with_keys(mut self) -> Self {
+        self.keys.extend(
+            self.edges
+                .keys()
+                .copied()
+                .filter(|(_, label)| label.starts_with("[\"")),
+        );
+        self.keys.sort_unstable_by_key(|&(parent, _)| parent);
+        self
     }
 
     // Configuration errors and early field failures may leave valid paths unvisited.

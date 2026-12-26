@@ -166,6 +166,9 @@ validator.filter(&user, |namespace| namespace.as_str().starts_with("profile")).a
 只选少量位置时会直接定位元素。校验顺序仍按下标从小到大，同一下标重复指定只访问一次。
 选中父级 `ids` 会检查整个集合。下标从零开始，不能带正号或多余的前导零。
 
+Map 键要写成 JSON 字符串。例如 `validator.partial(&batch, [r#"items["a.b"]"#]).await?` 只检查键名为 `a.b` 的项。
+数字键也要加引号，例如 `items["2"]`。同一个键重复指定只检查一次。多键校验遵循原 Map 的迭代顺序，`BTreeMap` 按键排序，`HashMap` 不保证固定顺序。
+
 ## 6. 单值校验
 
 不需要定义结构体时，可以直接传入值和规则表达式：
@@ -285,6 +288,8 @@ Validator::with_schema(schema).check_serde(&user).await?;
 
 如果业务字段可能出现 NaN 或无穷大，直接将原始对象传给 `check_serde`。这些值会返回 `Error::InvalidData`。提前转为 JSON 可能丢失非有限数与空值的区别。
 
+从 `0.5.23` 起，`check_serde` 按 `serde_json` 输出的原始 `f32` 十进制形式处理字段值和 Map 键。例如 `1e-6_f32` 与字符串键 `"0.000001"` 同时出现时会报告重复键。`check_map` 遇到超范围的根数字或对象数组中的超范围数字时会返回 `Error::InvalidData`。同一位置的普通数字仍会触发 `type` 校验错误。
+
 Schema 的 JSON 配置禁止重复键。避免同时声明 `a.b` 和对象 `a` 的子字段 `b`，两者会生成相同的错误路径。
 
 Schema 类型支持 `string`、`boolean`、`int`、`uint`、`float`、`array` 和 `object`。
@@ -372,6 +377,8 @@ async fn main() -> Result<(), Error> {
 ### 启动检查和递归限制
 
 先完成 Provider、规则和别名注册。启动时调用 `compile::<T>()` 检查单值表达式，保留返回值供请求复用。调用 `prepare()` 可以提前发现已绑定 Schema 的错误并预热缓存。两者都不会执行实际校验。
+
+自定义规则在 `signature()` 或 `validate_params()` 中递归初始化同一个 Validator 时，同一线程上的内层调用会返回 `Error::InvalidSchema`。初始化失败后可以重试。启用缓存时，其他线程会等待初始化完成，因此回调中应避免等待依赖同一次初始化的线程。
 
 从 `0.5.20` 起，`Config::cache(capacity)` 也设置正则缓存容量。频繁使用同一条正则时可保留 `compile::<String>()` 返回的计划。即使该模式已被缓存淘汰，执行已有计划也无需重新编译。`cache(0)` 关闭跨绑定复用，反复调用 `value` 会重新编译正则。大量动态模式应限制长期持有的计划数量。
 

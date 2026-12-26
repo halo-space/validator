@@ -124,6 +124,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         let field_name = canonical(field_ident);
         let rules = parse_rules(&field.attrs)?;
         let lookup = selection::access(
+            &crate_path,
             &rules,
             &field.ty,
             quote!(value.map(|record| &record.#field_ident)),

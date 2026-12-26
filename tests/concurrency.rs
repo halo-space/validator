@@ -179,3 +179,140 @@ async fn regex_plans_keep_their_pattern_after_eviction_and_drop() {
         }
     }
 }
+
+#[test]
+fn schema_reentry_fails_promptly_and_allows_retry() {
+    use std::sync::{Arc, OnceLock, Weak, atomic::AtomicBool, mpsc};
+
+    struct Reenter {
+        owner: Arc<OnceLock<Weak<Validator>>>,
+        first: AtomicBool,
+    }
+    impl Rule for Reenter {
+        fn validate_params(&self, _: &Field<'_>) -> Result<(), Error> {
+            if self.first.swap(false, Relaxed) {
+                self.owner.get().unwrap().upgrade().unwrap().prepare()?;
+            }
+            Ok(())
+        }
+
+        async fn check(&self, _: &Field<'_>) -> Result<bool, Error> {
+            Ok(true)
+        }
+    }
+
+    for capacity in [256, 0] {
+        let owner = Arc::new(OnceLock::new());
+        let rule = Reenter {
+            owner: owner.clone(),
+            first: AtomicBool::new(true),
+        };
+        let schema = Schema::from_json(r#"{"fields":{"x":{"rules":"custom"}}}"#).unwrap();
+        let config = Config::new()
+            .schema_cache(capacity)
+            .rule("custom", rule)
+            .unwrap();
+        let v = Arc::new(Validator::with_schema(config.bind(schema)));
+        owner.set(Arc::downgrade(&v)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        // A scoped thread would block the test harness on a regression.
+        let worker = thread::spawn(move || {
+            let initial = v.prepare();
+            let retry = v.prepare();
+            let warm = v.prepare();
+            tx.send((initial, retry, warm, v.stats())).unwrap();
+        });
+        let (initial, retry, warm, stats) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("schema initialization stalled");
+        worker.join().unwrap();
+        assert!(
+            matches!(initial, Err(Error::InvalidSchema {reason}) if reason.contains("recursive"))
+        );
+        retry.unwrap();
+        warm.unwrap();
+        assert_eq!(stats.schema_hits, u64::from(capacity > 0));
+        assert_eq!(stats.schema_misses, if capacity > 0 { 2 } else { 3 });
+    }
+}
+
+#[test]
+fn failed_compiler_releases_waiters_and_does_not_publish_a_partial_tree() {
+    use std::sync::{Arc, mpsc};
+
+    struct FailOnce(AtomicUsize);
+    impl Rule for FailOnce {
+        fn validate_params(&self, _: &Field<'_>) -> Result<(), Error> {
+            if self.0.fetch_add(1, Relaxed) == 0 {
+                return Err(Error::InvalidSchema {
+                    reason: "first attempt".into(),
+                });
+            }
+            Ok(())
+        }
+        async fn check(&self, _: &Field<'_>) -> Result<bool, Error> {
+            Ok(true)
+        }
+    }
+
+    let schema = Schema::from_json(r#"{"fields":{"x":{"rules":"custom"}}}"#).unwrap();
+    let v = Arc::new(
+        Validator::with_schema(schema)
+            .rule("custom", FailOnce(AtomicUsize::new(0)))
+            .unwrap(),
+    );
+    let start = Arc::new(Barrier::new(8));
+    let (tx, rx) = mpsc::channel();
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            let (v, start, tx) = (v.clone(), start.clone(), tx.clone());
+            thread::spawn(move || {
+                start.wait();
+                tx.send(v.prepare()).unwrap();
+            })
+        })
+        .collect();
+    let mut failures = 0;
+    for _ in &workers {
+        if let Err(error) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("compiler failed to wake waiters")
+        {
+            assert!(matches!(error, Error::InvalidSchema {reason} if reason == "first attempt"));
+            failures += 1;
+        }
+    }
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    assert_eq!(failures, 1);
+    assert_eq!(v.stats().schema_misses, 2);
+    assert_eq!(v.stats().schema_hits, 6);
+}
+
+#[test]
+fn schema_panic_allows_retry_and_independent_preparation() {
+    struct Delegate(Validator, AtomicUsize);
+    impl Rule for Delegate {
+        fn validate_params(&self, _: &Field<'_>) -> Result<(), Error> {
+            if self.1.fetch_add(1, Relaxed) == 0 {
+                panic!("preflight failed");
+            }
+            self.0.prepare()
+        }
+
+        async fn check(&self, _: &Field<'_>) -> Result<bool, Error> {
+            Ok(true)
+        }
+    }
+    let inner = Validator::with_schema(Schema::from_json(r#"{"fields":{}}"#).unwrap());
+    let schema = Schema::from_json(r#"{"fields":{"x":{"rules":"custom"}}}"#).unwrap();
+    let v = Validator::with_schema(schema)
+        .rule("custom", Delegate(inner, AtomicUsize::new(0)))
+        .unwrap();
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| v.prepare())).is_err());
+    v.prepare().unwrap();
+    v.prepare().unwrap();
+    assert_eq!(v.stats().schema_misses, 2);
+    assert_eq!(v.stats().schema_hits, 1);
+}

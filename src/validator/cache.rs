@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use crate::Error;
 use crate::core::{Cached, Group, Local, Spec, parse_expression};
-use crate::schema::Tree;
 
 use super::Validator;
 
@@ -58,32 +57,6 @@ impl Validator {
         let key = Arc::from(expression);
         let group = self.bind(&key)?;
         Ok(self.compiled_cache.insert(key, group))
-    }
-
-    pub(super) fn schema_tree(&self) -> Result<Arc<Tree>, Error> {
-        let schema = self.schema.as_ref().ok_or(Error::MissingSchema)?;
-        if let Some(tree) = self.schema_cache.get() {
-            self.metrics.hit_schema();
-            return Ok(Arc::clone(tree));
-        }
-        if self.config.cache.schema == 0 {
-            self.metrics.miss_schema();
-            return schema
-                .compile(&self.config.registry, self.config.depth)
-                .map(Arc::new);
-        }
-        // Serialize cold compilation only. A failed compilation leaves the cell empty.
-        let _guard = self
-            .schema_gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(tree) = self.schema_cache.get() {
-            self.metrics.hit_schema();
-            return Ok(Arc::clone(tree));
-        }
-        self.metrics.miss_schema();
-        let tree = Arc::new(schema.compile(&self.config.registry, self.config.depth)?);
-        Ok(Arc::clone(self.schema_cache.get_or_init(|| tree)))
     }
 
     pub(super) fn compile_spec(

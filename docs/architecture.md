@@ -110,9 +110,12 @@ count updates. Each validator allocates up to 16 groups of counters on demand.
 Workers update one group per thread. The `stats()` snapshot sums all initialized
 groups, including counts from workers that have exited.
 
-Concurrent callers share the first successful schema compilation. The cold
-path releases its lock before awaiting any rule. A failure leaves the tree
-empty so a later request can retry.
+With caching enabled, concurrent callers share the first successful schema
+compilation. The mutex protects compiler registration and waiting. Signature
+and parameter callbacks run outside the mutex. Reentering the same validator
+on its compiling thread returns `Error::InvalidSchema`, even with caching disabled.
+An error or panic during compilation releases waiters without publishing a
+partial tree. A later call can retry.
 
 Derive prepares each rule before execution. A direct `dive` reuses the
 prepared rules across all items, so two rules on 1,024 strings make two
@@ -165,11 +168,19 @@ visits its selected indices in ascending order. Selecting a parent or at
 least half the positions keeps the sequential scan, as do `except` and
 `filter`. The usual selection checks still run on each visited element.
 
+Map selection uses direct lookup for a single string, integer, boolean or
+character key in a standard `BTreeMap` or `HashMap`. For sparse multi-key
+requests, `BTreeMap` visits unique hits in key order. Multi-key `HashMap`
+requests and generic or custom display keys retain iteration order by scanning.
+Each candidate is checked against the exact JSON-escaped path.
+
 Derived nested collections await elements in order. Schema validation walks
 the compiled fields in depth-first order. Each request reuses a path string
 and reads input fields as traversal reaches them. Each depth caches up to four
-distinct sibling references inline and switches to a reusable full row index
-for larger sets. These references remain valid across awaits.
+distinct sibling references inline. Additional siblings use stable positions
+in the sorted path and field lists. The row allocates pages of 32 slots on
+demand, resolves only requested values and clears them before the next row.
+Borrowed references remain valid across awaits.
 A frame remembers the next sibling and array
 index while child rules run. The traversal loop awaits each rule without
 boxing a recursive future for each object.

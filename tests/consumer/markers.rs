@@ -58,3 +58,73 @@ async fn json_rule_treats_marker_names_as_ordinary_keys() {
         }
     }
 }
+
+const DECIMAL_TIE: f32 = 2_097_152.0 + 0.25;
+
+#[tokio::test]
+async fn json_f32_value_uses_the_wire_decimal_for_comparisons() {
+    #[derive(Validate, serde::Serialize)]
+    struct Rate {
+        #[validate(eq = "2097152.2")]
+        n: f32,
+    }
+    // Both neighboring decimal spellings round to the same binary f32.
+    // Rust Display and the JSON encoder choose different spellings here.
+    let input = Rate { n: DECIMAL_TIE };
+    let wire = serde_json::to_string(&input).unwrap();
+    assert_eq!(wire, r#"{"n":2097152.2}"#);
+    let v = Validator::with_schema(
+        Schema::from_json(r#"{"fields":{"n":{"type":"float","rules":"eq=2097152.2"}}}"#).unwrap(),
+    );
+    v.validate(&input).await.unwrap();
+    v.check_map(&serde_json::from_str(&wire).unwrap())
+        .await
+        .unwrap();
+    v.check_serde(&input).await.unwrap();
+}
+
+#[tokio::test]
+async fn json_f32_keys_match_wire_names_and_detect_duplicates() {
+    use serde::ser::{Serialize, SerializeMap, Serializer};
+
+    struct Pair(f32, Option<String>);
+    impl Serialize for Pair {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(None)?;
+            map.serialize_entry(&self.0, &true)?;
+            if let Some(key) = &self.1 {
+                map.serialize_entry(key, &false)?;
+            }
+            map.end()
+        }
+    }
+
+    for n in [
+        1e-6_f32,
+        1e13,
+        -0.0,
+        DECIMAL_TIE,
+        f32::MIN_POSITIVE,
+        f32::MAX,
+    ] {
+        let key = serde_json::to_string(&n).unwrap();
+        let input = Pair(n, None);
+        let data = serde_json::from_str(&serde_json::to_string(&input).unwrap()).unwrap();
+        let schema = json!({"fields":{(key.clone()):{"rules":"required"}}});
+        let v = Validator::with_schema(Schema::from_json(schema.to_string()).unwrap());
+        v.check_map(&data).await.unwrap();
+        v.check_serde(&input).await.unwrap();
+        for validator in [
+            &v,
+            &Validator::with_schema(Schema::from_json(r#"{"fields":{}}"#).unwrap()),
+        ] {
+            assert!(
+                matches!(
+                    validator.check_serde(&Pair(n, Some(key.clone()))).await,
+                    Err(Error::InvalidData {reason}) if reason.contains("duplicate")
+                ),
+                "{key}"
+            );
+        }
+    }
+}

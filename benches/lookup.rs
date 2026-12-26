@@ -91,4 +91,59 @@ async fn main() {
             );
         }
     }
+    #[derive(Validate)]
+    struct Batch {
+        #[validate(dive(keys(required), values(min = 1)))]
+        m: BTreeMap<String, u64>,
+    }
+    for n in [100usize, 10000, 100000] {
+        let b = Batch {
+            m: (0..n).map(|i| (format!("key{i:06}"), 1)).collect(),
+        };
+        measure!(
+            format!("partial one map/{n}"),
+            10000,
+            v.partial(black_box(&b), [r#"m["key000000"]"#])
+                .await
+                .unwrap()
+        );
+    }
+    for n in [64, 1024, 4096] {
+        for k in [4, 5] {
+            let mut fields = json!({});
+            let mut obj = json!({});
+            for j in 0..n {
+                let name = format!("f{j:05}");
+                fields[&name] = json!({"type":"int"});
+                obj[&name] = json!(1);
+            }
+            let rules = (0..k)
+                .map(|j| format!("eq_field=f{j:05}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            fields["a"] = json!({"type":"int","rules":rules});
+            obj["a"] = json!(1);
+            let v = Validator::with_schema(
+                Schema::from_json(json!({"fields":fields}).to_string()).unwrap(),
+            );
+            v.prepare().unwrap();
+            measure!(
+                format!("siblings {k}/{n}"),
+                150000 / n,
+                v.check_map(black_box(&obj)).await.unwrap()
+            );
+        }
+    }
+    #[cfg(feature = "format")]
+    {
+        let plan = v.compile::<String>("isbn").unwrap();
+        for n in [14, 1024, 1048576] {
+            let input = "1".repeat(n);
+            measure!(
+                format!("bad isbn/{n}"),
+                10000,
+                drop(plan.check(black_box(&input)).await.unwrap_err())
+            );
+        }
+    }
 }

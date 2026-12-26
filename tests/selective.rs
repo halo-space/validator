@@ -633,3 +633,65 @@ async fn sparse_dive_preserves_numeric_order_and_reports_unknown_indices() {
     assert_eq!(all.len(), 32);
     assert_eq!(all.last().unwrap(), "Batch.rows[2][31]");
 }
+
+#[tokio::test]
+async fn sparse_maps_keep_key_order_and_canonical_paths() {
+    use std::collections::HashMap;
+    #[derive(Validate)]
+    struct Maps {
+        #[validate(dive(keys(required), values(required)))]
+        sorted: BTreeMap<i32, String>,
+        #[validate(dive(keys(required), values(required)))]
+        hashed: HashMap<String, String>,
+    }
+    let data = Maps {
+        sorted: (1..=32).map(|n| (n, String::new())).collect(),
+        hashed: ["x", "y", "a.\"\\]"]
+            .into_iter()
+            .map(|k| (k.into(), String::new()))
+            .collect(),
+    };
+    let paths = [r#"sorted["10"]"#, r#"sorted["2"]"#, r#"sorted["2"]"#];
+    for fast in [true, false] {
+        let v = Validator::from(Config::new().fail_fast(fast));
+        let expected = [r#"Maps.sorted["2"]"#, r#"Maps.sorted["10"]"#];
+        assert_eq!(
+            namespaces(v.partial(&data, paths).await.unwrap_err()),
+            if fast { &expected[..1] } else { &expected[..] }
+        );
+    }
+    let v = Validator::new();
+    let escaped = r#"hashed["a.\"\\]"]"#;
+    assert_eq!(
+        namespaces(v.partial(&data, [escaped]).await.unwrap_err()),
+        [format!("Maps.{escaped}")]
+    );
+    let expected: Vec<_> = data
+        .hashed
+        .keys()
+        .filter(|k| k.len() == 1)
+        .map(|k| format!("Maps.hashed[\"{k}\"]"))
+        .collect();
+    assert_eq!(
+        namespaces(
+            v.partial(&data, [r#"hashed["x"]"#, r#"hashed["y"]"#])
+                .await
+                .unwrap_err()
+        ),
+        expected
+    );
+    for bad in [
+        r#"sorted["02"]"#,
+        r#"sorted["-1"]"#,
+        r#"hashed["\u0078"]"#,
+        r#"hashed["absent"]"#,
+    ] {
+        assert!(
+            matches!(v.partial(&data,[bad]).await,Err(Error::UnknownField{field}) if field == bad)
+        );
+    }
+    assert_eq!(
+        namespaces(v.partial(&data, ["sorted", paths[1]]).await.unwrap_err()).len(),
+        32
+    );
+}

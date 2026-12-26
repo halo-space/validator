@@ -65,6 +65,10 @@ impl Context<'_> {
         Ok(())
     }
 
+    pub fn keys(&self, field: &str) -> super::selection::Keys<'_> {
+        self.selection.keys(field)
+    }
+
     pub fn items<'a, T>(
         &'a self,
         field: &str,

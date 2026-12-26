@@ -14,10 +14,10 @@ pub(crate) struct Issn;
 
 impl Rule for Isbn {
     async fn check(&self, field: &Field<'_>) -> Result<bool, crate::Error> {
-        Ok(field.value().string().is_some_and(|value| {
-            let value = value.as_ref();
-            valid_isbn10(value) || valid_isbn13(value)
-        }))
+        Ok(field
+            .value()
+            .string()
+            .is_some_and(|value| valid_isbn(value.as_ref(), None)))
     }
 }
 
@@ -26,7 +26,7 @@ impl Rule for Isbn10 {
         Ok(field
             .value()
             .string()
-            .is_some_and(|value| valid_isbn10(value.as_ref())))
+            .is_some_and(|value| valid_isbn(value.as_ref(), Some(10))))
     }
 }
 
@@ -35,7 +35,7 @@ impl Rule for Isbn13 {
         Ok(field
             .value()
             .string()
-            .is_some_and(|value| valid_isbn13(value.as_ref())))
+            .is_some_and(|value| valid_isbn(value.as_ref(), Some(13))))
     }
 }
 
@@ -48,11 +48,35 @@ impl Rule for Issn {
     }
 }
 
-fn valid_isbn10(value: &str) -> bool {
-    let value = cleaned(value, 3);
-    let bytes = value.as_bytes();
+fn valid_isbn(value: &str, width: Option<usize>) -> bool {
+    // At most 13 digits and four separators. Never copy unbounded input.
+    if !(10..=17).contains(&value.len()) {
+        return false;
+    }
+    let mut digits = [0; 13];
+    let mut count = 0;
+    for byte in value.bytes() {
+        if matches!(byte, b' ' | b'-') {
+            continue;
+        }
+        let Some(slot) = digits.get_mut(count) else {
+            return false;
+        };
+        *slot = byte;
+        count += 1;
+    }
+    if width.is_some_and(|n| n != count) {
+        return false;
+    }
+    match count {
+        10 if value.len() <= 13 => valid_isbn10(&digits[..10]),
+        13 => valid_isbn13(&digits),
+        _ => false,
+    }
+}
 
-    if bytes.len() != 10 || !bytes[..9].iter().all(u8::is_ascii_digit) {
+fn valid_isbn10(bytes: &[u8]) -> bool {
+    if !bytes[..9].iter().all(u8::is_ascii_digit) {
         return false;
     }
     if !bytes[9].is_ascii_digit() && bytes[9] != b'X' {
@@ -74,13 +98,9 @@ fn valid_isbn10(value: &str) -> bool {
     checksum.is_multiple_of(11)
 }
 
-fn valid_isbn13(value: &str) -> bool {
-    let value = cleaned(value, 4);
-    let bytes = value.as_bytes();
-
-    if bytes.len() != 13
-        || !bytes.iter().all(u8::is_ascii_digit)
-        || !(value.starts_with("978") || value.starts_with("979"))
+fn valid_isbn13(bytes: &[u8; 13]) -> bool {
+    if !bytes.iter().all(u8::is_ascii_digit)
+        || !(bytes.starts_with(b"978") || bytes.starts_with(b"979"))
     {
         return false;
     }
@@ -109,33 +129,17 @@ fn valid_issn(value: &str) -> bool {
         return false;
     }
 
-    let digits = value.replace('-', "");
-    let bytes = digits.as_bytes();
-    let checksum = bytes[..7]
+    let checksum = bytes[..4]
         .iter()
+        .chain(&bytes[5..8])
         .enumerate()
         .map(|(index, byte)| (8 - index as u32) * u32::from(byte - b'0'))
         .sum::<u32>()
-        + if bytes[7] == b'X' {
+        + if bytes[8] == b'X' {
             10
         } else {
-            u32::from(bytes[7] - b'0')
+            u32::from(bytes[8] - b'0')
         };
 
     checksum.is_multiple_of(11)
-}
-
-fn cleaned(value: &str, max_separators: usize) -> String {
-    let mut output = String::with_capacity(value.len());
-    let mut removed = 0;
-
-    for byte in value.bytes() {
-        if (byte == b'-' || byte == b' ') && removed < max_separators {
-            removed += 1;
-        } else {
-            output.push(byte as char);
-        }
-    }
-
-    output
 }

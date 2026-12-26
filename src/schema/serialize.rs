@@ -90,12 +90,13 @@ fn next(depth: usize) -> Result<usize> {
     Ok(depth + 1)
 }
 
-fn decimal(value: f32) -> Result<f64> {
+fn decimal(value: f32) -> Result<String> {
     if !value.is_finite() {
         return Err(Error::custom("non-finite f32"));
     }
-    // Match the decimal JSON spelling without widening the binary approximation.
-    value.to_string().parse().map_err(Error::custom)
+    // Display can round decimal ties differently. Preserve the JSON encoder's
+    // original f32 spelling, including its exponent thresholds for map keys.
+    serde_json::to_string(&value)
 }
 
 impl<'a> Output<'a> {
@@ -162,7 +163,7 @@ impl<'a> Serializer for Output<'a> {
         if !self.plan.keep() && value.is_finite() {
             return Ok(Value::Null);
         }
-        Json.serialize_f64(decimal(value)?)
+        decimal(value)?.parse().map(Value::Number)
     }
     fn serialize_f64(self, value: f64) -> Result<Value> {
         if !value.is_finite() {

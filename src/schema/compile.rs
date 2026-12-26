@@ -4,11 +4,11 @@ use serde_json::Value as JsonValue;
 
 use crate::core::{Context, Group, Registry, Signature};
 use crate::target::FieldTarget;
-use crate::{Error, FieldError, Params, Value, field_error};
+use crate::{Error, FieldError, Params};
 
 use super::path::parse_path;
-use super::validate::{preflight_fields, validate_fields};
-use super::{FieldDef, Fields, TYPE_FAILURE, Type, invalid};
+use super::validate::{preflight_fields, type_error, validate_fields};
+use super::{FieldDef, Fields, Type, invalid};
 
 pub(crate) struct Tree {
     root: Scope,
@@ -41,16 +41,7 @@ impl Tree {
         data: &JsonValue,
     ) -> Result<(), Error> {
         let Some(object) = data.as_object() else {
-            let mut params = Params::new();
-            params.insert("expected", "object");
-            errors.push(field_error(
-                FieldTarget::value(),
-                data.kind(),
-                TYPE_FAILURE,
-                TYPE_FAILURE,
-                params,
-            ));
-            return Ok(());
+            return type_error(context, errors, FieldTarget::value(), data, "object");
         };
 
         validate_fields(context, errors, &self.root, object).await
@@ -61,7 +52,7 @@ pub(super) struct Scope {
     // Compiled from a BTreeMap in name order. Resuming a parent after
     // visiting a child needs a constant-time offset into its fields.
     pub(super) fields: Vec<(String, Node)>,
-    pub(super) paths: BTreeMap<String, Path>,
+    pub(super) paths: Vec<(String, Path)>,
     pub(super) items: BTreeMap<String, Path>,
 }
 
@@ -109,7 +100,7 @@ impl Scope {
         }
         Ok(Self {
             fields: nodes,
-            paths: dependencies.paths,
+            paths: dependencies.paths.into_iter().collect(),
             items,
         })
     }

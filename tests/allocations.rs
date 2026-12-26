@@ -272,6 +272,8 @@ async fn check_lookup_budgets() {
         fields[&name] = json!({"type":"string", "rules":"required"});
         input[name] = json!(if i == 0 { "" } else { "ok" });
     }
+    fields["a"] = json!({"type":"string","rules":"eq_field=f0001,eq_field=f0002,eq_field=f0003,eq_field=f0004,eq_field=f4095"});
+    input["a"] = json!("ok");
     let schema = Schema::from_json(json!({"fields":fields}).to_string()).unwrap();
     let v = Validator::with_schema(Config::new().fail_fast(true).bind(schema));
     v.prepare().unwrap();
@@ -521,6 +523,14 @@ async fn execution_budgets() {
         ("longitude", "-143.123"),
         #[cfg(feature = "format")]
         ("luhn_checksum", "79927398713"),
+        #[cfg(feature = "format")]
+        ("isbn", "978-4-87311-368-5"),
+        #[cfg(feature = "format")]
+        ("isbn10", "3 401 01319 X"),
+        #[cfg(feature = "format")]
+        ("isbn13", "9784873113685"),
+        #[cfg(feature = "format")]
+        ("issn", "1050-124X"),
         #[cfg(feature = "network")]
         ("ip", "127.0.0.1"),
     ] {
@@ -533,5 +543,14 @@ async fn execution_budgets() {
         }
         let counts = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
         assert_eq!(counts, (0, 0), "{rule}");
+    }
+    #[cfg(feature = "format")]
+    {
+        let plan = v.compile::<String>("isbn").unwrap();
+        let oversized = "1".repeat(1024 * 1024);
+        BYTES.store(0, Relaxed);
+        plan.check(&oversized).await.unwrap_err();
+        let bytes = BYTES.load(Relaxed);
+        assert!(bytes < 4096, "{bytes}");
     }
 }

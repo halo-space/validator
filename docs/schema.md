@@ -95,6 +95,9 @@ Comparisons and `unique` preserve integers through `i128` and `u128`. A
 validated number outside the supported integer range or a floating-point
 exponent that overflows `f64` returns `Error::InvalidData`. A value already
 rounded to a float cannot recover the original integer digits.
+When `check_map` expects an object at the root or in an array, a number
+outside the supported range also returns `Error::InvalidData`. A number
+within range in the same position produces a normal `type` failure.
 
 Schema type names and validation rule names belong to different namespaces.
 `type: float` declares the field's data type. The `number` rule is a predicate:
@@ -136,6 +139,11 @@ schema. Parsing rejects declarations beyond 32 child scopes. A smaller
 `Config::depth` is checked when compiling the schema. Each object or array
 with declared `fields` counts as one scope. Parser limits also apply.
 
+If a rule's signature or parameter callback recursively prepares the same
+validator on the same thread, the inner call returns `Error::InvalidSchema`.
+Other threads can wait for the cached tree. Avoid waiting inside a callback
+for another thread that needs the same initialization to finish.
+
 `check_serde` limits recursive serialization to 128 adapter frames,
 including wrappers and containers in undeclared data. Exceeding this
 limit returns `Error::InvalidData`. Custom serializers remain responsible
@@ -161,7 +169,10 @@ compared after decoding JSON escapes, so `"a"` and `"\u0061"` collide.
 
 `check_serde` rejects NaN and infinite floats anywhere in the serialized
 data with `Error::InvalidData`. Real nulls and `None` keep their usual
-meaning. An `f32` uses its decimal representation. If you convert to
+meaning. For `f32` values and map keys, `check_serde` uses the spelling
+that `serde_json` writes for the original `f32`. For example, a key of
+`1e-6_f32` and the string key `"0.000001"` in one object are duplicates.
+If you convert to
 `serde_json::Value` first, a non-finite number may already have become
 null and `check_map` cannot recover its original value.
 

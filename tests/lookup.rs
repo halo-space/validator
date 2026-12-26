@@ -651,3 +651,27 @@ async fn numeric_coordinates_and_checksums_keep_their_boundaries() {
         assert!(v.value(&input, "credit_card").await.is_err());
     }
 }
+
+#[cfg(feature = "format")]
+#[tokio::test]
+async fn publication_identifiers_bound_lengths_and_keep_separator_limits() {
+    let v = Validator::new();
+    for (rule, valid, invalid) in [
+        ("isbn10", "3-401 01319-X", "3-401 01319- X"),
+        ("isbn13", "978 4-87311-368-5", "978 4-87311-368- 5"),
+        ("isbn", "340101319X", "340101319x"),
+        ("isbn", "9784873113685", "978487311368X"),
+        ("issn", "1050-124X", "1050-124x"),
+    ] {
+        v.value(&valid, rule).await.unwrap();
+        assert!(v.value(&invalid, rule).await.is_err());
+    }
+    for text in [
+        "97848731136851",
+        "----340101319X",
+        "978487311368😀",
+        "9784873113685-----",
+    ] {
+        assert!(v.value(&text, "isbn").await.is_err());
+    }
+}

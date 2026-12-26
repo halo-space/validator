@@ -310,7 +310,10 @@ pub(super) fn build_checks(
                         &value,
                         quote! {
                             let mut path = #crate_path::__private::Path::default();
-                            for (key, value) in (#value).iter() {
+                            use #crate_path::__private::Select as _;
+                            let entries = #crate_path::__private::Map(#value)
+                                .select(context.keys((#target).field_name()), (#value).iter());
+                            for (key, value) in entries {
                                 let entry_target = path.key(#target, key);
                                 if context.includes(entry_target.field_name()) {
                                     {
