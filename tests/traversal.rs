@@ -154,3 +154,50 @@ async fn rebasing_nested_aliases_keeps_codes_parameters_and_display_names() {
         assert_eq!(&e.clone(), e);
     }
 }
+
+#[tokio::test]
+async fn independent_unique_projections_preserve_declared_types_and_missing_keys() {
+    let schema = Schema::from_yaml(
+        r#"
+fields:
+  rows:
+    type: array
+    rules: [{unique: [tenant, profile.code]}, {unique: id}]
+    fields:
+      tenant: {type: uint}
+      id: {type: int}
+      profile:
+        fields:
+          code: {type: string}
+      copy: {type: string, rules: [{eq_field: profile.code}]}
+"#,
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    let data = json!({"rows":[
+        {"tenant":u64::MAX,"id":1,"profile":{"code":"A"},"copy":"A"},
+        {"tenant":u64::MAX,"id":2,"profile":{"code":"A"},"copy":"B"},
+        {"tenant":-1,"id":2,"profile":{"code":"C"},"copy":"C"},
+        {"tenant":-1,"id":3,"profile":{"code":"C"},"copy":"C"}
+    ]});
+    for result in [v.check_map(&data).await, v.check_serde(&data).await] {
+        let errors = result.unwrap_err().into_fields().unwrap();
+        let actual: Vec<_> = errors
+            .iter()
+            .map(|e| (e.namespace().as_str(), e.rule()))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("rows", "unique"),
+                ("rows", "unique"),
+                ("rows[1].copy", "eq_field"),
+                ("rows[2].tenant", "type"),
+                ("rows[3].tenant", "type")
+            ]
+        );
+    }
+    let data = json!({"rows":[{"tenant":1,"id":1},{"tenant":1,"id":2,"profile":{"code":null}}]});
+    let errors = v.check_map(&data).await.unwrap_err().into_fields().unwrap();
+    assert_eq!(errors[0].rule(), "unique");
+}

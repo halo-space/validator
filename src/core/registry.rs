@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::spec::{Expr, parse_expression};
 use super::{Error, Rule};
@@ -13,12 +13,33 @@ pub(crate) enum Entry {
 
 #[derive(Clone, Default)]
 pub(crate) struct Registry {
+    shared: Option<&'static BTreeMap<String, Entry>>,
     values: BTreeMap<String, Entry>,
 }
 
 impl Registry {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    pub(crate) fn new() -> Result<Self, Error> {
+        static SHARED: OnceLock<BTreeMap<String, Entry>> = OnceLock::new();
+        // Publish only a complete table. A failed registration remains fallible
+        // for Config::try_new and never exposes a partially built registry.
+        if SHARED.get().is_none() {
+            static INIT: Mutex<()> = Mutex::new(());
+            let _guard = INIT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if SHARED.get().is_none() {
+                let mut rules = Self::default();
+                crate::rules::load(&mut rules)?;
+                crate::rules::load_aliases(&mut rules)?;
+                SHARED.get_or_init(|| rules.values);
+            }
+        }
+        let mut registry = Self {
+            shared: SHARED.get(),
+            values: BTreeMap::new(),
+        };
+        crate::rules::load_local(&mut registry)?;
+        Ok(registry)
     }
 
     pub(crate) fn rule<R>(&mut self, name: impl Into<String>, rule: R) -> Result<(), Error>
@@ -53,17 +74,18 @@ impl Registry {
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&Entry> {
-        self.values.get(name)
+        self.values.get(name).or_else(|| self.shared?.get(name))
     }
 
     fn contains(&self, name: &str) -> bool {
-        CONTROL_NAMES.contains(&name) || self.values.contains_key(name)
+        CONTROL_NAMES.contains(&name) || self.get(name).is_some()
     }
 
     #[cfg(test)]
     pub(crate) fn rule_names(&self) -> impl Iterator<Item = &str> {
         self.values
             .iter()
+            .chain(self.shared.into_iter().flatten())
             .filter_map(|(name, entry)| matches!(entry, Entry::Rule(_)).then_some(name.as_str()))
     }
 
@@ -71,6 +93,7 @@ impl Registry {
     pub(crate) fn alias_names(&self) -> impl Iterator<Item = &str> {
         self.values
             .iter()
+            .chain(self.shared.into_iter().flatten())
             .filter_map(|(name, entry)| matches!(entry, Entry::Alias(_)).then_some(name.as_str()))
     }
 }
@@ -92,4 +115,41 @@ fn validate_name(name: &str) -> Result<(), String> {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
 
     if valid { Ok(()) } else { Err(name.to_owned()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Registry;
+    use crate::Error;
+
+    #[test]
+    fn configurations_share_only_stateless_entries() {
+        let mut a = Registry::new().unwrap();
+        let b = Registry::new().unwrap();
+        assert!(std::ptr::eq(
+            a.get("required").unwrap(),
+            b.get("required").unwrap()
+        ));
+        assert!(matches!(
+            a.alias("required", "min=2"),
+            Err(Error::DuplicateName { .. })
+        ));
+        a.alias("local", "required").unwrap();
+        assert!(b.get("local").is_none());
+        #[cfg(feature = "format")]
+        {
+            assert!(std::ptr::eq(
+                a.get("iscolor").unwrap(),
+                b.get("iscolor").unwrap()
+            ));
+            assert!(!std::ptr::eq(
+                a.get("regex").unwrap(),
+                b.get("regex").unwrap()
+            ));
+            assert!(matches!(
+                a.alias("regex", "required"),
+                Err(Error::DuplicateName { .. })
+            ));
+        }
+    }
 }

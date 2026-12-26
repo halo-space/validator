@@ -1,32 +1,104 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Error, MAX_DEPTH, Namespace};
 use crate::target::{FieldTarget, Path};
 use crate::traits::Selective;
 
-pub(crate) struct Fields {
-    values: Vec<Field>,
+// Own the caller's selector text across awaits, without retaining its iterator
+// or allocating a String per field. The index borrows segments from this buffer.
+pub(crate) struct Paths {
+    text: String,
+    ends: Vec<usize>,
 }
 
-struct Field {
-    path: String,
+impl Paths {
+    pub(crate) fn new(fields: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let fields = fields.into_iter();
+        let mut text = String::new();
+        let mut ends = Vec::with_capacity(fields.size_hint().0);
+        for field in fields {
+            text.push_str(field.as_ref());
+            ends.push(text.len());
+        }
+        Self { text, ends }
+    }
+
+    pub(crate) fn index(&self) -> Fields<'_> {
+        let mut start = 0;
+        Fields::new(self.ends.iter().map(|&end| {
+            let path = &self.text[start..end];
+            start = end;
+            path
+        }))
+    }
+}
+
+// A flat trie avoids a separate allocation at every branch and recursive
+// destruction for long, untrusted selectors. Node 0 is the root.
+pub(crate) struct Fields<'a> {
+    edges: HashMap<(usize, &'a str), usize>,
+    nodes: Vec<Node<'a>>,
+    ordered: Vec<(&'a str, usize)>,
+}
+
+#[derive(Default)]
+struct Node<'a> {
+    children: Children<'a>,
+    terminal: bool,
     matched: AtomicBool,
 }
 
-impl Fields {
-    pub(crate) fn new<I, S>(fields: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
+// Most nodes have one child (e.g. the field after an index). Only
+// branches need a hash lookup; leaves can stop reading the path early.
+#[derive(Default)]
+enum Children<'a> {
+    #[default]
+    Empty,
+    One(&'a str, usize),
+    Many,
+}
+
+impl<'a> Fields<'a> {
+    pub(crate) fn new(paths: impl IntoIterator<Item = &'a str>) -> Self {
+        let paths = paths.into_iter();
+        let count = paths.size_hint().0;
+        let mut edges = HashMap::new();
+        let mut ordered = Vec::with_capacity(count);
+        let mut nodes = Vec::with_capacity(count + 1);
+        nodes.push(Node::default());
+        for path in paths {
+            let mut id = 0;
+            for segment in segments(path) {
+                let next = nodes.len();
+                let children = &mut nodes[id].children;
+                id = match children {
+                    Children::Empty => {
+                        *children = Children::One(segment, next);
+                        next
+                    }
+                    Children::One(name, child) if *name == segment => *child,
+                    Children::One(name, child) => {
+                        edges.insert((id, *name), *child);
+                        edges.insert((id, segment), next);
+                        *children = Children::Many;
+                        next
+                    }
+                    Children::Many => *edges.entry((id, segment)).or_insert(next),
+                };
+                if id == next {
+                    nodes.push(Node::default());
+                }
+            }
+            if !nodes[id].terminal {
+                nodes[id].terminal = true;
+                ordered.push((path, id));
+            }
+        }
         Self {
-            values: fields
-                .into_iter()
-                .map(|field| Field {
-                    path: field.as_ref().to_owned(),
-                    matched: AtomicBool::new(false),
-                })
-                .collect(),
+            edges,
+            nodes,
+            ordered,
         }
     }
 
@@ -61,39 +133,70 @@ impl Fields {
     }
 
     fn verify(&self, declares: impl Fn(&str) -> bool) -> Result<(), Error> {
-        match self
-            .values
-            .iter()
-            // Only skipped subtrees and absent options require a separate lookup.
-            .find(|field| !field.matched.load(Ordering::Relaxed) && !declares(&field.path))
-        {
-            Some(field) => Err(Error::UnknownField {
-                field: field.path.clone(),
-            }),
-            None => Ok(()),
-        }
-    }
-
-    fn active(&self, path: &str, partial: bool) -> bool {
-        if path.is_empty() {
-            return !partial || !self.values.is_empty();
-        }
-
-        if partial {
-            self.values.iter().any(|field| related(path, &field.path))
-        } else {
-            !self
-                .values
-                .iter()
-                .any(|field| path == field.path || descendant(path, &field.path))
-        }
-    }
-
-    fn visit(&self, path: &str) {
-        for field in &self.values {
-            if path == field.path || descendant(path, &field.path) {
-                field.matched.store(true, Ordering::Relaxed);
+        // Retain input order for diagnostics. Only skipped branches and
+        // absent options need the derive-generated fallback lookup.
+        for &(path, id) in &self.ordered {
+            if !self.nodes[id].matched.load(Ordering::Relaxed) && !declares(path) {
+                return Err(Error::UnknownField {
+                    field: path.to_owned(),
+                });
             }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Cursor<'a> {
+    fields: &'a Fields<'a>,
+    node: Option<usize>,
+    covered: bool,
+    partial: bool,
+}
+
+impl Cursor<'_> {
+    fn descend(mut self, mut path: &str, visit: bool) -> Self {
+        while let Some(parent) = self.node {
+            let (label, next) = match self.fields.nodes[parent].children {
+                Children::One(name, id) => (name, Some(id)),
+                Children::Many => {
+                    let name = segments(path).next().expect("path has a first segment");
+                    (name, self.fields.edges.get(&(parent, name)).copied())
+                }
+                Children::Empty => break,
+            };
+            self.node = None;
+            let Some(id) = next else { break };
+            let Some(tail) = path.strip_prefix(label) else {
+                break;
+            };
+            if !tail.is_empty() && !tail.starts_with(['.', '[']) {
+                break;
+            }
+            let node = &self.fields.nodes[id];
+            if node.terminal {
+                self.covered = true;
+                if visit {
+                    node.matched.store(true, Ordering::Relaxed);
+                }
+                if matches!(node.children, Children::Empty) {
+                    break;
+                }
+            }
+            self.node = Some(id);
+            if tail.is_empty() {
+                break;
+            }
+            path = tail.strip_prefix('.').unwrap_or(tail);
+        }
+        self
+    }
+
+    fn active(self) -> bool {
+        if self.partial {
+            self.covered || self.node.is_some()
+        } else {
+            !self.covered
         }
     }
 }
@@ -167,38 +270,40 @@ impl<'a> Selector<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum Selection<'a> {
     Full,
-    Partial(&'a Fields),
-    Except(&'a Fields),
+    Indexed(Cursor<'a>),
     Filter(&'a (dyn Fn(&Namespace) -> bool + Sync)),
 }
 
-impl Selection<'_> {
-    pub(crate) fn includes(&self, path: &str) -> bool {
-        if let Self::Partial(fields) | Self::Except(fields) = self {
-            fields.visit(path);
-        }
-        self.active(path)
+impl<'a> Selection<'a> {
+    pub(crate) fn indexed(fields: &'a Fields<'a>, partial: bool) -> Self {
+        Self::Indexed(Cursor {
+            fields,
+            node: (!fields.ordered.is_empty()).then_some(0),
+            covered: false,
+            partial,
+        })
     }
 
-    pub(crate) fn active(&self, path: &str) -> bool {
+    pub(crate) fn child(self, field: &str) -> Self {
         match self {
-            Self::Full => true,
-            Self::Partial(fields) => fields.active(path, true),
-            Self::Except(fields) => fields.active(path, false),
-            Self::Filter(filter) => {
-                path.is_empty()
-                    || ancestors(path).all(|path| filter(&Namespace::new(path.to_owned())))
-            }
+            Self::Indexed(cursor) => Self::Indexed(cursor.descend(field, false)),
+            other => other,
         }
     }
 
-    pub(crate) fn is_full(&self) -> bool {
-        matches!(self, Self::Full)
+    pub(crate) fn active(self) -> bool {
+        match self {
+            Self::Indexed(cursor) => cursor.active(),
+            _ => true,
+        }
     }
-}
 
-fn related(left: &str, right: &str) -> bool {
-    left == right || descendant(left, right) || descendant(right, left)
+    pub(crate) fn includes(self, path: &str) -> bool {
+        match self {
+            Self::Indexed(cursor) => cursor.descend(path, true).active(),
+            _ => true,
+        }
+    }
 }
 
 fn descendant(path: &str, parent: &str) -> bool {
@@ -206,56 +311,46 @@ fn descendant(path: &str, parent: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
 }
 
-fn ancestors(path: &str) -> impl Iterator<Item = &str> {
-    let mut boundaries = Vec::new();
-    let mut quote = false;
-    let mut escaped = false;
-    let mut bracket = false;
-
-    for (index, ch) in path.char_indices() {
-        if bracket {
-            if quote {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    quote = false;
+// Split only outside quoted keys. Keep empty or malformed segments distinct
+// so e.g. rows.[0] cannot match the canonical rows[0] entry.
+pub(super) fn segments(path: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(path);
+    std::iter::from_fn(move || {
+        let current = rest.take()?;
+        let mut quote = false;
+        let mut escape = false;
+        for (i, byte) in current.bytes().enumerate() {
+            match byte {
+                _ if escape => escape = false,
+                b'\\' if quote => escape = true,
+                b'"' => quote = !quote,
+                b'.' if !quote => {
+                    let next = &current[i + 1..];
+                    if next.starts_with('[') {
+                        return Some(current);
+                    }
+                    rest = Some(next);
+                    return Some(&current[..i]);
                 }
-            } else if ch == '"' {
-                quote = true;
-            } else if ch == ']' {
-                bracket = false;
-                boundaries.push(index + ch.len_utf8());
+                b'[' if i > 0 && !quote => {
+                    rest = Some(&current[i..]);
+                    return Some(&current[..i]);
+                }
+                _ => {}
             }
-            continue;
         }
-
-        match ch {
-            '.' => boundaries.push(index),
-            '[' => {
-                boundaries.push(index);
-                bracket = true;
-            }
-            _ => {}
-        }
-    }
-
-    boundaries.push(path.len());
-    boundaries.dedup();
-    boundaries
-        .into_iter()
-        .filter_map(|end| if end == 0 { None } else { Some(&path[..end]) })
+        Some(current)
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Fields, Selection, ancestors};
+    use super::{Fields, Selection, segments};
 
     #[test]
     fn selected_fields_match_only_boundaries() {
         let fields = Fields::new(["profile.email"]);
-        let selection = Selection::Partial(&fields);
+        let selection = Selection::indexed(&fields, true);
 
         assert!(selection.includes("profile"));
         assert!(selection.includes("profile.email"));
@@ -267,7 +362,7 @@ mod tests {
     #[test]
     fn selected_collection_index_is_not_matched_by_its_parent() {
         let fields = Fields::new(["items[0].email"]);
-        let selection = Selection::Partial(&fields);
+        let selection = Selection::indexed(&fields, true);
 
         assert!(selection.includes("items"));
         assert!(fields.verify(|_| false).is_err());
@@ -278,8 +373,8 @@ mod tests {
     #[test]
     fn path_ancestors_ignore_separators_inside_map_keys() {
         assert_eq!(
-            ancestors(r#"values["a.b"].email"#).collect::<Vec<_>>(),
-            ["values", r#"values["a.b"]"#, r#"values["a.b"].email"#]
+            segments(r#"values["a.b"].email"#).collect::<Vec<_>>(),
+            ["values", r#"["a.b"]"#, "email"]
         );
     }
 }

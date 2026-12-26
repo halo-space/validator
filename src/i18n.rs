@@ -33,9 +33,7 @@ mod tests {
 
     #[test]
     fn built_in_locales_cover_default_rules_aliases_and_internal_errors() {
-        let mut registry = Registry::new();
-        crate::rules::load(&mut registry).expect("default rules must load");
-        crate::rules::load_aliases(&mut registry).expect("default aliases must load");
+        let registry = Registry::new().expect("default rules and aliases must load");
 
         let mut names = registry
             .rule_names()

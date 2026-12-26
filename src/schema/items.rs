@@ -1,89 +1,86 @@
-use serde_json::Value as JsonValue;
-use std::sync::OnceLock;
+use serde_json::{Map, Value};
 
-use crate::Error;
-use crate::core::{ItemVisitor, Items as CoreItems, Value as CoreValue};
-
-use super::access::Rows;
-use super::compile::Scope;
+use super::compile::{Path, Scope};
 use super::invalid;
-
-pub(super) enum Projected {
-    Missing,
-    Value,
-    Invalid,
-}
+use crate::Error;
+use crate::core::{Item, ItemVisitor, Items};
 
 pub(super) struct Collection<'a> {
-    values: &'a [JsonValue],
+    values: &'a [Value],
     scope: &'a Scope,
-    // Only rules such as unique(field) need all objects simultaneously.
-    objects: OnceLock<Rows<'a>>,
 }
 
 impl<'a> Collection<'a> {
-    pub(super) fn new(values: &'a [JsonValue], scope: &'a Scope) -> Self {
-        Self {
-            values,
-            scope,
-            objects: OnceLock::new(),
-        }
-    }
-
-    // Both passes consume one row per JSON object, skipping non-objects.
-    fn objects(&self) -> impl Iterator<Item = &'a serde_json::Map<String, JsonValue>> + '_ {
-        self.values.iter().filter_map(JsonValue::as_object)
-    }
-
-    pub(super) fn into_rows(self) -> Option<Rows<'a>> {
-        self.objects.into_inner()
+    pub(super) fn new(values: &'a [Value], scope: &'a Scope) -> Self {
+        Self { values, scope }
     }
 }
 
-impl CoreItems for Collection<'_> {
+impl Items for Collection<'_> {
     fn len(&self) -> usize {
         self.values.len()
     }
 
     fn visit<'a>(&'a self, fields: &[String], visitor: &mut ItemVisitor<'a>) -> Result<(), Error> {
-        if let Some(field) = fields
-            .iter()
-            .find(|field| !self.scope.paths.contains_key(field.as_str()))
-        {
-            return Err(invalid(format!(
-                "undeclared array item field path '{field}'"
-            )));
-        }
-
-        let objects = self.objects.get_or_init(|| {
-            let mut rows = Rows::new(self.scope);
-            for object in self.objects() {
-                rows.push(object);
-            }
-            rows
-        });
-        for (raw, access) in self.objects().zip(objects.iter()) {
-            let mut malformed = false;
-            for field in fields {
-                if matches!(self.scope.projected(raw, field)?, Projected::Invalid) {
-                    malformed = true;
+        // Bind once per rule, including on empty arrays. Borrow key values
+        // directly from the input so the same scratch row can be reused.
+        let lookup = |field: &String| {
+            self.scope
+                .items
+                .get(field)
+                .ok_or_else(|| invalid(format!("undeclared array item field path '{field}'")))
+        };
+        let objects = self.values.iter().filter_map(Value::as_object);
+        if let [field] = fields {
+            let path = lookup(field)?;
+            for object in objects {
+                if let Ok(item) = project(object, path)
+                    && !visitor(&mut std::iter::once(item))
+                {
                     break;
                 }
             }
-            if malformed {
-                continue;
-            }
+            return Ok(());
+        }
 
-            let mut values = fields.iter().map(|field| {
-                let value = access
-                    .get(field)
-                    .expect("projected item path is compiled before validation");
-                (!value.is_none()).then_some(value as &dyn CoreValue)
-            });
-            if !visitor(&mut values) {
+        let paths = fields.iter().map(lookup).collect::<Result<Vec<_>, _>>()?;
+        let mut row = Vec::with_capacity(paths.len());
+        'rows: for object in objects {
+            row.clear();
+            for path in &paths {
+                match project(object, path) {
+                    Ok(item) => row.push(item),
+                    // Ordinary traversal will report the original type error.
+                    Err(()) => continue 'rows,
+                }
+            }
+            if !visitor(&mut row.iter().copied()) {
                 break;
             }
         }
         Ok(())
     }
+}
+
+// Missing and null are equal keys. Malformed values must skip the whole
+// composite key, even if earlier columns would already be duplicates.
+fn project<'a>(mut object: &'a Map<String, Value>, path: &Path) -> Result<Option<Item<'a>>, ()> {
+    let (leaf, parents) = path.segments.split_last().expect("compiled item path");
+    for segment in parents {
+        match object.get(segment) {
+            Some(Value::Object(next)) => object = next,
+            None | Some(Value::Null) => return Ok(None),
+            _ => return Err(()),
+        }
+    }
+    let Some(value) = object.get(leaf).filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    if path.ty.is_some_and(|ty| !ty.matches(value)) {
+        return Err(());
+    }
+    Ok(Some(Item {
+        value,
+        declared: path.ty.map(super::Type::kind),
+    }))
 }

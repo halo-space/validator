@@ -6,7 +6,6 @@ use crate::core::{Context, Group, Registry, Signature};
 use crate::target::FieldTarget;
 use crate::{Error, FieldError, Params, Value, field_error};
 
-use super::items::Projected;
 use super::path::parse_path;
 use super::validate::{preflight_fields, validate_fields};
 use super::{FieldDef, Fields, TYPE_FAILURE, Type, invalid};
@@ -56,6 +55,7 @@ pub(super) struct Scope {
     // visiting a child needs a constant-time offset into its fields.
     pub(super) fields: Vec<(String, Node)>,
     pub(super) paths: BTreeMap<String, Path>,
+    pub(super) items: BTreeMap<String, Path>,
 }
 
 impl Scope {
@@ -66,8 +66,9 @@ impl Scope {
     fn compile_with_paths(
         fields: &BTreeMap<String, FieldDef>,
         registry: &Registry,
-        mut paths: BTreeMap<String, Path>,
+        items: BTreeMap<String, Path>,
     ) -> Result<Self, Error> {
+        let mut paths = BTreeMap::new();
         let fields = fields
             .iter()
             .map(|(name, field)| {
@@ -78,43 +79,11 @@ impl Scope {
             })
             .collect::<Result<Vec<_>, Error>>()?;
 
-        Ok(Self { fields, paths })
-    }
-
-    pub(super) fn projected(
-        &self,
-        object: &serde_json::Map<String, JsonValue>,
-        name: &str,
-    ) -> Result<Projected, Error> {
-        let path = self
-            .paths
-            .get(name)
-            .ok_or_else(|| invalid(format!("undeclared array item field path '{name}'")))?;
-        // Path::compile checked each intermediate object and recorded the
-        // leaf type. At runtime only the input can be missing or malformed.
-        let mut object = object;
-        for (index, segment) in path.segments.iter().enumerate() {
-            let Some(value) = object.get(segment) else {
-                return Ok(Projected::Missing);
-            };
-            if value.is_null() {
-                return Ok(Projected::Missing);
-            }
-            if index + 1 == path.segments.len() {
-                return Ok(if path.ty.is_none_or(|ty| ty.matches(value)) {
-                    Projected::Value
-                } else {
-                    Projected::Invalid
-                });
-            }
-
-            let Some(next) = value.as_object() else {
-                return Ok(Projected::Invalid);
-            };
-            object = next;
-        }
-
-        Ok(Projected::Missing)
+        Ok(Self {
+            fields,
+            paths,
+            items,
+        })
     }
 }
 

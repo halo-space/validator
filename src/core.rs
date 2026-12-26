@@ -18,7 +18,7 @@ mod value;
 
 pub use access::{Access, FieldRef};
 #[doc(hidden)]
-pub use access::{ItemVisitor, Items, Projection, Resolve, Segment};
+pub use access::{Item, ItemVisitor, Items, Projection, Resolve, Segment};
 #[doc(hidden)]
 pub use context::Context;
 pub(crate) use context::MAX_DEPTH;
@@ -38,7 +38,7 @@ pub use raw_params::RawParams;
 pub(crate) use registry::{Entry, Registry};
 #[doc(hidden)]
 pub use selection::Selector;
-pub(crate) use selection::{Fields, Selection};
+pub(crate) use selection::{Fields, Paths, Selection};
 #[doc(hidden)]
 pub use spec::Spec;
 pub(crate) use spec::{Expr, parse_expression};

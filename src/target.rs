@@ -41,7 +41,10 @@ pub struct Path {
 impl Path {
     pub fn index<'a>(&'a mut self, parent: FieldTarget<'a>, index: usize) -> FieldTarget<'a> {
         self.bytes.clear();
-        write!(&mut self.bytes, "{}[{index}]", parent.field_name).expect("writing to a Vec");
+        self.bytes.extend_from_slice(parent.field_name.as_bytes());
+        self.bytes.push(b'[');
+        write!(&mut self.bytes, "{index}").expect("writing to a Vec");
+        self.bytes.push(b']');
         self.target(parent.type_name)
     }
 

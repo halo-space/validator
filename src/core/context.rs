@@ -11,8 +11,7 @@ pub(crate) const MAX_DEPTH: usize = 32;
 pub struct Context<'a> {
     now: SystemTime,
     selection: Selection<'a>,
-    prefix: String,
-    // Full validation only needs a path on depth failure. Borrow each
+    // Only filters and depth diagnostics need rendered paths. Borrow each
     // segment from its suspended parent instead of copying it per row.
     trail: Option<(&'a Context<'a>, &'a str)>,
     depth: usize,
@@ -24,23 +23,22 @@ impl Context<'_> {
         Self {
             now: SystemTime::now(),
             selection: Selection::Full,
-            prefix: String::new(),
             trail: None,
             depth: 0,
             fail_fast: false,
         }
     }
 
-    pub(crate) fn partial(fields: &Fields) -> Context<'_> {
+    pub(crate) fn partial<'a>(fields: &'a Fields<'a>) -> Context<'a> {
         Context {
-            selection: Selection::Partial(fields),
+            selection: Selection::indexed(fields, true),
             ..Context::new()
         }
     }
 
-    pub(crate) fn except(fields: &Fields) -> Context<'_> {
+    pub(crate) fn except<'a>(fields: &'a Fields<'a>) -> Context<'a> {
         Context {
-            selection: Selection::Except(fields),
+            selection: Selection::indexed(fields, false),
             ..Context::new()
         }
     }
@@ -68,30 +66,45 @@ impl Context<'_> {
     }
 
     pub fn includes(&self, field: &str) -> bool {
-        if self.selection.is_full() {
-            return true;
+        match self.selection {
+            Selection::Filter(filter) => self.filtered(field, filter, false),
+            selection => selection.includes(field),
         }
-        if self.prefix.is_empty() {
-            return self.selection.includes(field);
-        }
-        self.selection.includes(&self.path(field))
     }
 
     // A callback can report a relative path, but cannot declare a field.
     pub(crate) fn accepts(&self, field: &str) -> bool {
-        if self.prefix.is_empty() {
-            self.selection.active(field)
-        } else {
-            self.selection.active(&self.path(field))
+        match self.selection {
+            Selection::Filter(filter) => self.filtered(field, filter, true),
+            selection => selection.child(field).active(),
         }
     }
 
+    fn filtered(&self, field: &str, filter: &dyn Fn(&Namespace) -> bool, callback: bool) -> bool {
+        // Normal traversal already checked the parent. Callback paths can
+        // span several otherwise unvisited segments, so check each in turn.
+        Namespace::scratch(|name| {
+            if let Some((parent, segment)) = self.trail {
+                parent.append_path(segment, &mut name.0);
+            }
+            if callback {
+                super::selection::segments(field).all(|part| {
+                    append(&mut name.0, part);
+                    filter(name)
+                })
+            } else {
+                append(&mut name.0, field);
+                filter(name)
+            }
+        })
+    }
+
     pub fn active(&self) -> bool {
-        self.selection.active(&self.prefix)
+        self.selection.active()
     }
 
     pub fn is_full(&self) -> bool {
-        self.selection.is_full()
+        matches!(self.selection, Selection::Full)
     }
 
     pub(crate) fn child<'a>(&'a self, field: &'a str, limit: usize) -> Result<Context<'a>, Error> {
@@ -104,17 +117,11 @@ impl Context<'_> {
             });
         }
         Ok(Context {
-            trail: self.is_full().then_some((self, field)),
+            trail: Some((self, field)),
             depth: self.depth + 1,
             fail_fast: self.fail_fast,
             now: self.now,
-            selection: self.selection,
-            prefix: match self.selection {
-                Selection::Full => String::new(),
-                Selection::Partial(_) | Selection::Except(_) | Selection::Filter(_) => {
-                    self.path(field)
-                }
-            },
+            selection: self.selection.child(field),
         })
     }
 
@@ -125,20 +132,22 @@ impl Context<'_> {
     fn append_path(&self, field: &str, path: &mut String) {
         if let Some((parent, segment)) = self.trail {
             parent.append_path(segment, path);
-        } else {
-            path.push_str(&self.prefix);
         }
-        if !path.is_empty() && !field.starts_with('[') {
-            path.push('.');
-        }
-        path.push_str(field);
+        append(path, field);
     }
 
     fn path(&self, field: &str) -> String {
-        let mut path = String::with_capacity(self.prefix.len() + field.len() + 1);
+        let mut path = String::new();
         self.append_path(field, &mut path);
         path
     }
+}
+
+fn append(path: &mut String, field: &str) {
+    if !path.is_empty() && !field.starts_with('[') {
+        path.push('.');
+    }
+    path.push_str(field);
 }
 
 impl Default for Context<'_> {

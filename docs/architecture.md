@@ -55,6 +55,12 @@ let validator = Validator::from(config);
 
 Use `Validator::with_schema(config.bind(schema))` to keep the configured rules, providers and cache settings. Passing a schema directly uses the default configuration.
 
+Configurations share one immutable table of stateless built-in rules and
+parsed aliases. Each configuration registers its own regex cache, custom
+rules, provider entries and aliases. Duplicate checks cover both tables.
+The first successful initialization publishes the complete built-in table.
+Later constructors skip registration of shared rules.
+
 Use `Config::cache(capacity)` to configure the shared capacity for expression,
 group, spec, and Schema caches without exposing internal cache types.
 
@@ -95,14 +101,27 @@ spec lookups. Each generated rule initializes its literal name and parameters
 once. Binding and parameter checks still use the current validator and
 instance. Validators with different configurations can validate the same type.
 
+Each `partial` or `except` call builds a flat prefix tree over its selectors.
+Nested validation carries the current node and the parent's selection state.
+Only branching nodes need a hash lookup. The original selector order determines
+which unknown field is reported first. For unvisited paths, the generated
+lookup checks declarations and concrete collection entries without running
+rules. Filters reuse a thread-local string while calling the predicate,
+retaining at most 4 KiB per thread. The buffer is released before any await.
+
 Derived nested collections await elements in order. Schema validation walks
 the compiled fields in depth-first order. Each request reuses a path string
 and one row buffer per depth. A frame remembers the next sibling and array
 index while child rules run. The traversal loop awaits each rule without
-boxing a recursive future for each object. Rules such as `unique(id)` can
-materialize multiple rows. Validation reuses these rows and releases them
-at the end of the array. Invalid items keep their input indices and consume
-no projected rows.
+boxing a recursive future for each object.
+
+A projected rule such as `unique(id)` reads only its requested keys, one
+object at a time. The keys borrow the input and retain declared numeric
+types. Missing or null values compare as absent, while a malformed key
+skips that object for this rule. Ordinary traversal reports type errors
+at the original indices. Uniqueness checks grow their sets as distinct
+keys arrive and stop at the first duplicate. With `fail_fast(true)`, a
+failed rule can end validation before the remaining rows are loaded.
 
 Field errors own their paths. Identical runtime and Rust field names share
 storage. Aliases retain the displayed rule separately from the failure code.

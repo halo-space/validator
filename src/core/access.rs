@@ -73,8 +73,16 @@ pub trait Items: Sync {
     fn visit<'a>(&'a self, fields: &[String], visitor: &mut ItemVisitor<'a>) -> Result<(), Error>;
 }
 
+// The raw value outlives a single visit. Schema declarations can refine
+// its kind (for example, a positive JSON integer declared as uint).
+#[derive(Clone, Copy)]
+pub struct Item<'a> {
+    pub(crate) value: &'a dyn Value,
+    pub(crate) declared: Option<Kind>,
+}
+
 pub type ItemVisitor<'a> =
-    dyn for<'b> FnMut(&'b mut (dyn Iterator<Item = Option<&'a dyn Value>> + 'b)) -> bool + 'a;
+    dyn for<'b> FnMut(&'b mut (dyn Iterator<Item = Option<Item<'a>>> + 'b)) -> bool + 'a;
 
 #[doc(hidden)]
 pub struct Projection<'a, T> {
@@ -133,7 +141,12 @@ impl<T: Sync> Items for Projection<'_, T> {
         }
 
         for item in self.items {
-            let mut values = fields.iter().map(|field| (self.project)(item, field));
+            let mut values = fields.iter().map(|field| {
+                (self.project)(item, field).map(|value| Item {
+                    value,
+                    declared: None,
+                })
+            });
             if !visitor(&mut values) {
                 break;
             }

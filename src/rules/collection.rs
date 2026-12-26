@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::time::SystemTime;
 
-use crate::core::Items;
+use crate::core::{Item, Items};
 use crate::{Error, Kind, Value};
 
 pub(super) use unique::Unique;
@@ -20,6 +20,35 @@ enum Part<'a> {
     Uint(u128),
     Float(u64),
     Time(SystemTime),
+}
+
+// Size the initial allocation for a short prefix. A duplicate in that
+// prefix must not reserve space for the entire input.
+const INITIAL: usize = 8;
+
+// Grow from the observed distinct count, bounded by the input length.
+// Larger steps avoid repeatedly hashing every string on successful batches.
+struct Seen<'a> {
+    keys: HashSet<Part<'a>>,
+    limit: usize,
+}
+
+impl<'a> Seen<'a> {
+    fn new(limit: usize) -> Self {
+        Self {
+            keys: HashSet::with_capacity(limit.min(INITIAL)),
+            limit,
+        }
+    }
+
+    fn insert(&mut self, part: Part<'a>) -> bool {
+        let len = self.keys.len();
+        if len == self.keys.capacity() && len < self.limit {
+            self.keys
+                .reserve((self.limit - len).min(len.saturating_mul(3)));
+        }
+        self.keys.insert(part)
+    }
 }
 
 enum Positions {
@@ -52,10 +81,13 @@ pub(crate) fn values_are_unique<'a>(
     items: impl IntoIterator<Item = &'a dyn Value>,
 ) -> Result<bool, Error> {
     let items = items.into_iter();
-    let mut seen = HashSet::with_capacity(items.size_hint().0);
+    let mut seen = Seen::new(items.size_hint().0);
 
     for item in items {
-        match part(Some(item)) {
+        match part(Some(Item {
+            value: item,
+            declared: None,
+        })) {
             Ok(Some(part)) => {
                 if !seen.insert(part) {
                     return Ok(false);
@@ -88,7 +120,7 @@ pub(crate) fn fields_are_unique(items: &dyn Items, fields: &[String]) -> Result<
     }
 
     let width = fields.len();
-    let capacity = items.len();
+    let capacity = items.len().min(INITIAL);
     let mut parts = Vec::with_capacity(capacity.saturating_mul(width));
     let mut seen = HashMap::with_capacity(capacity);
     let hashes = RandomState::new();
@@ -153,7 +185,7 @@ fn field_is_unique(items: &dyn Items, fields: &[String]) -> Result<bool, Error> 
     let field = fields
         .first()
         .expect("single-field unique requires one field");
-    let mut seen = HashSet::with_capacity(items.len());
+    let mut seen = Seen::new(items.len());
     let mut unique = true;
     let mut invalid = None;
 
@@ -193,8 +225,8 @@ fn field_is_unique(items: &dyn Items, fields: &[String]) -> Result<bool, Error> 
     Ok(unique)
 }
 
-fn part<'a>(value: Option<&'a dyn Value>) -> Result<Option<Part<'a>>, Kind> {
-    let Some(value) = value else {
+fn part<'a>(value: Option<Item<'a>>) -> Result<Option<Part<'a>>, Kind> {
+    let Some(Item { value, declared }) = value else {
         return Ok(Some(Part::None));
     };
 
@@ -202,21 +234,21 @@ fn part<'a>(value: Option<&'a dyn Value>) -> Result<Option<Part<'a>>, Kind> {
         return Ok(Some(Part::None));
     }
 
-    if matches!(value.kind(), Kind::Float(_)) && value.float().is_some_and(f64::is_nan) {
-        return Ok(None);
-    }
-
-    let part = match value.kind() {
+    let kind = declared.unwrap_or_else(|| value.kind());
+    let part = match kind {
         Kind::String => value.string().map(Part::String),
         Kind::Bool => value.boolean().map(Part::Bool),
         Kind::Int(_) => value.int().map(Part::Int),
         Kind::Uint(_) => value.uint().map(Part::Uint),
-        Kind::Float(_) => value.float().map(float_key).map(Part::Float),
+        Kind::Float(_) => match value.float() {
+            Some(v) if v.is_nan() => return Ok(None),
+            number => number.map(float_key).map(Part::Float),
+        },
         Kind::Time => value.time().map(Part::Time),
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map | Kind::Option | Kind::Other => None,
     };
 
-    part.ok_or_else(|| value.kind()).map(Some)
+    part.ok_or(kind).map(Some)
 }
 
 fn float_key(value: f64) -> u64 {

@@ -79,6 +79,13 @@ handlers! {
     "oneof" => OneOf,
 }
 
+// Rules with mutable caches belong to one configuration.
+pub(crate) fn load_local(_registry: &mut Registry) -> Result<(), Error> {
+    #[cfg(feature = "format")]
+    _registry.rule("regex", Regex::default())?;
+    Ok(())
+}
+
 pub(crate) fn load(registry: &mut Registry) -> Result<(), Error> {
     load_common(registry)?;
     registry.rule("eq_ignore_case", EqIgnoreCase)?;
@@ -124,7 +131,6 @@ fn load_format(registry: &mut Registry) -> Result<(), Error> {
     registry.rule("email", Email)?;
     registry.rule("json", Json)?;
     registry.rule("datetime", DateTime)?;
-    registry.rule("regex", Regex::default())?;
     registry.rule("e164", E164)?;
     registry.rule("base32", Base32)?;
     registry.rule("base64", Base64)?;

@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-use crate::core::{CAPACITY, Cache, Context, Expr, Fields, Group, Registry};
+use crate::core::{CAPACITY, Cache, Context, Expr, Group, Paths, Registry};
 use crate::schema::Tree;
 use crate::traits::Selective;
 
@@ -83,11 +83,8 @@ impl Config {
 
     /// Creates a configuration without panicking if built-in registration fails.
     pub fn try_new() -> Result<Self, Error> {
-        let mut registry = Registry::new();
-        crate::rules::load(&mut registry)?;
-        crate::rules::load_aliases(&mut registry)?;
         Ok(Self {
-            registry,
+            registry: Registry::new()?,
             depth: crate::core::MAX_DEPTH,
             fail_fast: false,
             cache: Limits {
@@ -298,7 +295,8 @@ impl Validator {
         I: IntoIterator<Item = S> + Send,
         S: AsRef<str>,
     {
-        let fields = Fields::new(fields);
+        let paths = Paths::new(fields);
+        let fields = paths.index();
         let context = Context::partial(&fields).fail_fast(self.config.fail_fast);
         let result = value.__validate_with_context(self, &context).await;
         fields.finish(value, result, self.config.fail_fast)
@@ -311,7 +309,8 @@ impl Validator {
         I: IntoIterator<Item = S> + Send,
         S: AsRef<str>,
     {
-        let fields = Fields::new(fields);
+        let paths = Paths::new(fields);
+        let fields = paths.index();
         let context = Context::except(&fields).fail_fast(self.config.fail_fast);
         let result = value.__validate_with_context(self, &context).await;
         fields.finish(value, result, self.config.fail_fast)

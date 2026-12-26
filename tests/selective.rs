@@ -481,3 +481,92 @@ async fn callback_errors_never_declare_selectors() {
         }
     }
 }
+
+#[tokio::test]
+async fn shared_prefixes_preserve_boundaries_duplicates_and_unknown_order() {
+    let v = Validator::new();
+    let team = Team {
+        members: (0..128)
+            .map(|_| Member {
+                name: String::new(),
+                email: String::new(),
+            })
+            .collect(),
+    };
+    let fields = [
+        "members[1].name",
+        "members[1].name",
+        "members[10]",
+        "members[10].email",
+        "members[101].email",
+    ];
+    let selected = namespaces(v.partial(&team, fields).await.unwrap_err());
+    assert_eq!(
+        selected,
+        [
+            "Team.members[1].name",
+            "Team.members[10].email",
+            "Team.members[10].name",
+            "Team.members[101].email"
+        ]
+    );
+    let rest = namespaces(v.except(&team, fields).await.unwrap_err());
+    assert_eq!(rest.len(), 252);
+    assert!(selected.iter().all(|name| !rest.contains(name)));
+    for invalid in [
+        "members[1].typo",
+        "members[001].email",
+        "members.[1].email",
+        "members[1]..name",
+        "members[128]",
+    ] {
+        let paths = ["members[1]", invalid, "members[11].bad"];
+        for result in [v.partial(&team, paths).await, v.except(&team, paths).await] {
+            assert!(
+                matches!(result, Err(Error::UnknownField{field}) if field==invalid),
+                "{invalid}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn quoted_keys_and_filtered_callbacks_keep_complete_paths() {
+    #[derive(Validate)]
+    struct Input {
+        #[validate(dive(keys(required), values(nested)))]
+        entries: BTreeMap<String, CheckedPair>,
+    }
+    let input = Input {
+        entries: [r#"a."]b"#, "a", "名字.[1]"]
+            .into_iter()
+            .map(|key| {
+                (
+                    key.to_owned(),
+                    CheckedPair {
+                        left: String::new(),
+                        right: String::new(),
+                    },
+                )
+            })
+            .collect(),
+    };
+    let v = Validator::new();
+    let paths = [r#"entries["a.\"]b"].right"#, r#"entries["名字.[1]"].left"#];
+    let expected = paths.map(|p| format!("Input.{p}"));
+    assert_eq!(
+        namespaces(v.partial(&input, paths).await.unwrap_err()),
+        expected
+    );
+    assert_eq!(
+        namespaces(
+            v.filter(&input, |ns| {
+                let path = ns.as_str();
+                paths.iter().any(|target| target.starts_with(path))
+            })
+            .await
+            .unwrap_err()
+        ),
+        expected
+    );
+}
