@@ -183,8 +183,6 @@ impl Validator {
         if let Some(value) = value {
             self.__validate_nested(errors, target, value, context)
                 .await?;
-        } else {
-            context.missing::<T>(target.field_name());
         }
         Ok(())
     }
@@ -212,7 +210,7 @@ impl Validator {
 
         let mut index = 0;
         errors.retain(|error| {
-            let selected = index < start || context.includes(error.struct_field());
+            let selected = index < start || context.accepts(error.struct_field());
             index += 1;
             selected
         });

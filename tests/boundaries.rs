@@ -72,6 +72,8 @@ fn json_rejects_duplicates_at_every_level() {
         r#"{"fields":{"x":{},"\u0078":{}}}"#,
         r#"{"fields":{"x":{"rules":["required"],"rules":[]}}}"#,
         r#"{"fields":{"x":{"rules":[{"length":{"min":2,"min":0}}]}}}"#,
+        r#"{"fields":{"x":{"rules":[{"min":0.5,"min":0.0}]}}}"#,
+        r#"{"fields":{"$serde_json::private::Number":{},"$serde_json::private::Number":{}}}"#,
     ] {
         assert!(
             matches!(Schema::from_json(source),Err(Error::InvalidSchema{reason}) if reason.contains("duplicate"))
@@ -377,4 +379,32 @@ async fn schema_can_retry_after_configuration_error() {
     v.check_map(&data).await.unwrap();
     v.check_map(&data).await.unwrap();
     assert_eq!((v.stats().schema_misses, v.stats().schema_hits), (2, 1));
+}
+
+#[tokio::test]
+async fn json_schema_numbers_survive_dependency_feature_unification() {
+    let source =
+        r#"{"fields":{"rate":{"type":"float","rules":[{"min":0.5},{"gte":5e-1},{"lt":1.25}]}}}"#;
+    let v = Validator::with_schema(Schema::from_json(source).unwrap());
+    v.prepare().unwrap();
+    v.check_map(&json!({"rate":0.5})).await.unwrap();
+    v.check_serde(&json!({"rate":0.6})).await.unwrap();
+    for (value, rule) in [(0.4, "min"), (1.25, "lt")] {
+        let err = v.check_map(&json!({"rate":value})).await.unwrap_err();
+        assert_eq!(err.fields().unwrap()[0].rule(), rule);
+    }
+    let key = r#"{"fields":{"$serde_json::private::Number":{"rules":["required"]}}}"#;
+    let v = Validator::with_schema(Schema::from_json(key).unwrap());
+    assert!(matches!(
+        v.check_map(&json!({})).await,
+        Err(Error::Failed(_))
+    ));
+    assert!(
+        Schema::from_json(
+            r#"{"fields":{"x":{"rules":[{"min":{"$serde_json::private::Number":"0.5"}}]}}}"#
+        )
+        .map(Validator::with_schema)
+        .and_then(|v| v.prepare())
+        .is_err()
+    );
 }

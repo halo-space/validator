@@ -59,6 +59,8 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo test --locked --workspace --all-features --doc
+      - name: Check JSON schemas with downstream arbitrary precision
+        run: cargo test --locked --features serde_json/arbitrary_precision --test boundaries json_
       - name: Verify both crates together
         run: cargo package --locked --workspace
       - name: Run packaged examples as an external consumer

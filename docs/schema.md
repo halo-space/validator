@@ -147,7 +147,12 @@ meaning. An `f32` uses its decimal representation. If you convert to
 `serde_json::Value` first, a non-finite number may already have become
 null and `check_map` cannot recover its original value.
 
-`Schema::from_json` rejects duplicate keys at every level. Schema compilation
+`Schema::from_json` rejects duplicate keys at every level. Numeric parameters
+such as `{"min": 0.5}` work even when another dependency enables
+`serde_json/arbitrary_precision`. Float rules still compare values using the
+declared floating-point type.
+
+Schema compilation
 rejects ambiguous error paths even without a cross-field rule. For example,
 a literal `a.b` cannot coexist with child `b` under object `a`. Object arrays
 reserve indexed paths such as `rows[0].name`.

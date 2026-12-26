@@ -4,6 +4,7 @@ mod generate;
 mod ident;
 mod model;
 mod parse;
+mod selection;
 mod types;
 mod validate;
 
@@ -116,24 +117,12 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         };
         let field_name = canonical(field_ident);
         let rules = parse_rules(&field.attrs)?;
-        declarations.push(quote! { (#field_name, None) => true, });
-        if rules
-            .iter()
-            .any(|rule| matches!(rule, model::RuleAttr::Nested))
-        {
-            let ty = match &field.ty {
-                syn::Type::Path(path) if types::is_option(&field.ty) => path
-                    .path
-                    .segments
-                    .last()
-                    .and_then(types::first_type_argument)
-                    .unwrap_or(&field.ty),
-                ty => ty,
-            };
-            declarations.push(quote! {
-                (#field_name, Some(rest)) => <#ty as #crate_path::__private::Selective>::__declares(rest),
-            });
-        }
+        let lookup = selection::access(
+            &rules,
+            &field.ty,
+            quote!(value.map(|record| &record.#field_ident)),
+        );
+        declarations.push(quote! { #field_name => #lookup, });
         collect_access(
             &rules,
             field_ident,
@@ -224,12 +213,12 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         }
 
         impl #impl_generics #crate_path::__private::Selective for #name #ty_generics #where_clause {
-            fn __declares(path: &str) -> bool {
-                let parts = match path.split_once('.') {
-                    Some((head, rest)) => (head, Some(rest)),
-                    None => (path, None),
-                };
-                match parts {
+            fn __declares(
+                value: Option<&Self>,
+                selector: #crate_path::__private::Selector<'_>,
+            ) -> bool {
+                let (name, selector) = selector.field();
+                match name {
                     #(#declarations)*
                     _ => false,
                 }

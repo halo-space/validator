@@ -11,7 +11,7 @@ pub trait Validate: Sync {
 #[allow(missing_docs)]
 pub trait Selective: Sync {
     #[doc(hidden)]
-    fn __declares(path: &str) -> bool;
+    fn __declares(value: Option<&Self>, selector: crate::core::Selector<'_>) -> bool;
 
     #[doc(hidden)]
     fn __validate_with_context(

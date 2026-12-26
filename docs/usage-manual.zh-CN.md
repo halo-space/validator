@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.7" }
+halo = { package = "halo-validator", version = "=0.5.8" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -146,7 +146,9 @@ validator.except(&user, ["password_hash"]).await?;
 validator.filter(&user, |namespace| namespace.as_str().starts_with("profile")).await?;
 ```
 
-选择路径使用相对结构体字段名，不包含根类型名。
+选择路径使用相对结构体字段名，不包含根类型名。`except` 可以同时排除父子路径，
+例如 `["profile", "profile.email"]`。拼错字段、下标越界或 Map 键不存在时，完整遍历会返回
+`Error::UnknownField`。结构体回调上报的错误路径不会改变选择路径的合法性。
 
 ## 6. 单值校验
 

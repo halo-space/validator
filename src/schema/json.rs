@@ -1,4 +1,4 @@
-use serde::de::{DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserialize, DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Deserializer, Map, Value};
 use std::fmt;
 
@@ -55,12 +55,46 @@ impl<'de> Visitor<'de> for Strict {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut values = Map::new();
-        while let Some(key) = map.next_key::<String>()? {
+        while let Some(key) = map.next_key_seed(Key)? {
+            let Some(key) = key else {
+                let text = map.next_value::<String>()?;
+                return text.parse().map(Value::Number).map_err(A::Error::custom);
+            };
             if values.contains_key(&key) {
                 return Err(A::Error::custom(format!("duplicate schema key '{key}'")));
             }
             values.insert(key, map.next_value_seed(Strict)?);
         }
         Ok(Value::Object(values))
+    }
+}
+
+// With arbitrary_precision, serde_json sends a number through a synthetic
+// one-entry map. A real JSON key always goes through visit_some, even if
+// its spelling matches the private number token. The synthetic key instead
+// forwards deserialize_option to visit_str. Never infer a number from user text.
+struct Key;
+
+impl<'de> DeserializeSeed<'de> for Key {
+    type Value = Option<String>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        d.deserialize_option(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Key {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON object key or number marker")
+    }
+
+    fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        String::deserialize(d).map(Some)
+    }
+
+    fn visit_str<E: Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
     }
 }

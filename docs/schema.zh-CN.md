@@ -94,7 +94,11 @@ Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`se
 
 `check_serde` 遇到 NaN 或正负无穷会返回 `Error::InvalidData`，包括嵌套容器中的浮点数。真实的空值和 `None` 保持原有语义。`f32` 使用其十进制表示。如果先转成 `serde_json::Value`，非有限数可能已经变成空值，`check_map` 无法还原。
 
-`Schema::from_json` 会拒绝任意层级的重复键。即使没有跨字段规则，编译时也会检查错误路径冲突。字面字段 `a.b` 不能和对象 `a` 下的子字段 `b` 共存。对象数组会保留 `rows[0].name` 这类带下标的路径。
+`Schema::from_json` 会拒绝任意层级的重复键。即使其他依赖启用了
+`serde_json/arbitrary_precision`，也可直接使用 `{"min": 0.5}` 这样的数字参数。
+浮点规则仍按声明的浮点类型比较。
+
+即使没有跨字段规则，编译时也会检查错误路径冲突。字面字段 `a.b` 不能和对象 `a` 下的子字段 `b` 共存。对象数组会保留 `rows[0].name` 这类带下标的路径。
 
 ```rust
 use serde::Serialize;

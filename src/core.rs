@@ -36,6 +36,8 @@ pub(crate) use raw_params::RawParam;
 #[doc(hidden)]
 pub use raw_params::RawParams;
 pub(crate) use registry::{Entry, Registry};
+#[doc(hidden)]
+pub use selection::Selector;
 pub(crate) use selection::{Fields, Selection};
 #[doc(hidden)]
 pub use spec::Spec;

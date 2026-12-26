@@ -41,7 +41,7 @@ pub mod valid {
 pub mod __private {
     pub use super::derive::Plan;
     pub use crate::core::{
-        Access, Context, FieldRef, Projection, RawParams, Resolve, Segment, Spec,
+        Access, Context, FieldRef, Projection, RawParams, Resolve, Segment, Selector, Spec,
     };
     pub use crate::target::{FieldTarget, Path};
     pub use crate::traits::Selective;
@@ -301,7 +301,7 @@ impl Validator {
         let fields = Fields::new(fields);
         let context = Context::partial(&fields).fail_fast(self.config.fail_fast);
         let result = value.__validate_with_context(self, &context).await;
-        fields.finish(result, self.config.fail_fast)
+        fields.finish(value, result, self.config.fail_fast)
     }
 
     /// Validates every field except the selected relative Rust field paths.
@@ -314,7 +314,7 @@ impl Validator {
         let fields = Fields::new(fields);
         let context = Context::except(&fields).fail_fast(self.config.fail_fast);
         let result = value.__validate_with_context(self, &context).await;
-        fields.finish(result, self.config.fail_fast)
+        fields.finish(value, result, self.config.fail_fast)
     }
 
     /// Validates fields for which the relative Namespace predicate returns true.

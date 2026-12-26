@@ -73,7 +73,9 @@ validator.filter(&user, |namespace| {
 selector 使用相对的 Rust struct namespace，不包含根类型名。嵌套字段使用点分路径，
 集合元素使用 `items[0].email` 这样的具体 namespace，Map entry 使用错误结果中相同的
 带引号 key 形式。选中父字段表示校验完整子树；排除父字段表示跳过完整子树，排除单个
-子字段不会影响它的兄弟字段。
+子字段不会影响它的兄弟字段。可以同时排除父子路径，例如
+`except(&user, ["profile", "profile.email"])`。被排除的子树不会执行规则或回调，
+但仍会检查字段声明、数组下标和 Map 键是否存在。结构体回调上报的错误路径不会声明新字段。
 
 `filter` 使用正向语义：返回 `true` 表示校验这个字段或 entry，返回 `false` 表示跳过
 它和它的子节点。需要保留嵌套字段时，回调也必须对它的祖先返回 `true`。同一个

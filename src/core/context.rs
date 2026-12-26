@@ -77,9 +77,12 @@ impl Context<'_> {
         self.selection.includes(&self.path(field))
     }
 
-    pub(crate) fn missing<T: crate::traits::Selective>(&self, field: &str) {
-        if let Selection::Partial(fields) | Selection::Except(fields) = self.selection {
-            fields.visit_missing(&self.path(field), T::__declares);
+    // A callback can report a relative path, but cannot declare a field.
+    pub(crate) fn accepts(&self, field: &str) -> bool {
+        if self.prefix.is_empty() {
+            self.selection.active(field)
+        } else {
+            self.selection.active(&self.path(field))
         }
     }
 

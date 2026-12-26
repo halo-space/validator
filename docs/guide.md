@@ -83,7 +83,11 @@ Selectors use relative Rust struct namespaces, without the root type name.
 Nested fields use dot paths, collection entries use concrete namespaces such as
 `items[0].email`, and map entries use the same quoted-key form returned in
 errors. Selecting a parent includes its complete subtree. Excluding a parent
-skips its complete subtree; excluding one child keeps its siblings.
+skips its complete subtree. Excluding one child keeps its siblings. You can
+exclude both a parent and a child, as in `except(&user, ["profile", "profile.email"])`.
+The excluded subtree runs no rules or callbacks. Selectors still need valid
+field names, in-bounds indices and existing map keys. Paths reported by a
+struct-level callback do not declare new fields.
 
 The `filter` callback has positive semantics: `true` validates that field or
 entry, while `false` skips it and its descendants. A callback that wants a

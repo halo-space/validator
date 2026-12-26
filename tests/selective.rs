@@ -345,3 +345,139 @@ async fn filter_rejecting_a_parent_skips_its_complete_subtree() {
         .await
         .expect("a rejected parent must suppress descendant field and struct errors");
 }
+
+#[tokio::test]
+async fn overlapping_exclusions_check_declarations_without_running_skipped_rules() {
+    #[derive(Validate)]
+    struct Input {
+        #[validate(nested)]
+        user: RuntimeAlias,
+        #[validate(nested)]
+        other: Option<RuntimeAlias>,
+        #[validate(required)]
+        visible: String,
+    }
+    let mut input = Input {
+        user: RuntimeAlias {
+            hidden: String::new(),
+            visible: String::new(),
+        },
+        other: None,
+        visible: "ok".into(),
+    };
+    let v = Validator::new();
+    for pair in [["user", "user.hidden"], ["user.hidden", "user"]] {
+        v.except(&input, pair).await.unwrap();
+    }
+    v.except(&input, ["user", "other", "other.visible"])
+        .await
+        .unwrap();
+    for path in ["user.typo", "user.hidden.typo", "other.typo", "user."] {
+        assert!(matches!(
+            v.except(&input, ["user", "other", path]).await,
+            Err(Error::UnknownField { field }) if field == path
+        ));
+    }
+    input.visible.clear();
+    let err = v.except(&input, ["user", "user.hidden"]).await.unwrap_err();
+    assert_eq!(namespaces(err), ["Input.visible"]);
+}
+
+#[tokio::test]
+async fn overlapping_exclusions_resolve_concrete_entries_and_escaped_map_keys() {
+    #[derive(Validate)]
+    struct Input {
+        #[validate(dive(nested))]
+        rows: Vec<Option<Member>>,
+        #[validate(dive(keys(required), values(dive(nested))))]
+        groups: BTreeMap<String, Vec<Member>>,
+    }
+    let member = || Member {
+        name: String::new(),
+        email: String::new(),
+    };
+    let input = Input {
+        rows: vec![Some(member()), None],
+        groups: BTreeMap::from([(r#"a."]b"#.into(), vec![member()])]),
+    };
+    let v = Validator::new();
+    v.except(
+        &input,
+        [
+            "rows",
+            "rows[0]",
+            "rows[0].name",
+            "rows[1].email",
+            "groups",
+            r#"groups["a.\"]b"][0].name"#,
+        ],
+    )
+    .await
+    .unwrap();
+    v.except(&input, ["rows[0]", "rows[0].email", "groups"])
+        .await
+        .unwrap();
+    v.except(
+        &input,
+        [
+            "rows",
+            r#"groups["a.\"]b"]"#,
+            r#"groups["a.\"]b"][0].email"#,
+        ],
+    )
+    .await
+    .unwrap();
+    for path in [
+        "rows[00]",
+        "rows[+0]",
+        "rows[2]",
+        "rows[1].bad",
+        "rows[0].typo",
+        r#"groups["missing"]"#,
+        r#"groups["a.\"]b"][1]"#,
+        r#"groups["a.\"]b"][0].typo"#,
+    ] {
+        assert!(
+            matches!(v.except(&input, ["rows","groups",path]).await,
+            Err(Error::UnknownField { field }) if field == path),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn callback_errors_never_declare_selectors() {
+    #[derive(Validate)]
+    #[validate(check = "check")]
+    struct Input {
+        name: String,
+    }
+    async fn check(input: &Input, valid: &mut halo::validator::valid::Valid<'_>) {
+        if input.name.is_empty() {
+            valid.field("name.typo.extra").rule("invalid").push();
+        }
+    }
+    for fast in [false, true] {
+        let v = Validator::from(Config::new().fail_fast(fast));
+        for name in ["", "ok"] {
+            let input = Input { name: name.into() };
+            for path in ["name.typo", "name.typo.extra"] {
+                for result in [
+                    v.partial(&input, [path]).await,
+                    v.except(&input, [path]).await,
+                ] {
+                    assert!(matches!(result, Err(Error::UnknownField { field }) if field == path));
+                }
+            }
+        }
+        let input = Input {
+            name: String::new(),
+        };
+        let err = v.partial(&input, ["name"]).await.unwrap_err();
+        assert_eq!(namespaces(err), ["Input.name.typo.extra"]);
+        if fast {
+            let err = v.partial(&input, ["name", "unrelated"]).await.unwrap_err();
+            assert_eq!(namespaces(err), ["Input.name.typo.extra"]);
+        }
+    }
+}

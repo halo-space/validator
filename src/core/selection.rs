@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{Error, Namespace};
+use super::{Error, MAX_DEPTH, Namespace};
+use crate::target::{FieldTarget, Path};
+use crate::traits::Selective;
 
 pub(crate) struct Fields {
     values: Vec<Field>,
@@ -29,37 +31,47 @@ impl Fields {
     }
 
     // Configuration errors and early field failures may leave valid paths unvisited.
-    pub(crate) fn finish(&self, result: Result<(), Error>, fail_fast: bool) -> Result<(), Error> {
-        if result.is_ok() || (!fail_fast && matches!(result, Err(Error::Failed(_)))) {
-            self.verify()?;
-        }
+    pub(crate) fn finish<T: Selective>(
+        &self,
+        value: &T,
+        result: Result<(), Error>,
+        fail_fast: bool,
+    ) -> Result<(), Error> {
+        let first = match &result {
+            Ok(()) => None,
+            Err(Error::Failed(errors)) if fail_fast => {
+                // Check selectors responsible for this error only. A callback
+                // must not make a nonexistent path valid by failing on it.
+                let Some((_, path)) = errors
+                    .first()
+                    .and_then(|error| error.struct_namespace().as_str().split_once('.'))
+                else {
+                    return result;
+                };
+                Some(path)
+            }
+            Err(Error::Failed(_)) => None,
+            Err(_) => return result,
+        };
+        self.verify(|path| {
+            first.is_some_and(|failed| failed != path && !descendant(failed, path))
+                || T::__declares(Some(value), Selector { path, depth: 0 })
+        })?;
         result
     }
 
-    fn verify(&self) -> Result<(), Error> {
+    fn verify(&self, declares: impl Fn(&str) -> bool) -> Result<(), Error> {
         match self
             .values
             .iter()
-            .find(|field| !field.matched.load(Ordering::Relaxed))
+            // Only skipped subtrees and absent options require a separate lookup.
+            .find(|field| !field.matched.load(Ordering::Relaxed) && !declares(&field.path))
         {
             Some(field) => Err(Error::UnknownField {
                 field: field.path.clone(),
             }),
             None => Ok(()),
         }
-    }
-
-    fn partial(&self, path: &str) -> bool {
-        self.visit(path);
-        self.values.iter().any(|field| related(path, &field.path))
-    }
-
-    fn except(&self, path: &str) -> bool {
-        self.visit(path);
-        !self
-            .values
-            .iter()
-            .any(|field| path == field.path || descendant(path, &field.path))
     }
 
     fn active(&self, path: &str, partial: bool) -> bool {
@@ -77,25 +89,78 @@ impl Fields {
         }
     }
 
-    pub(crate) fn visit_missing(&self, parent: &str, declares: fn(&str) -> bool) {
-        for field in &self.values {
-            if field
-                .path
-                .strip_prefix(parent)
-                .and_then(|tail| tail.strip_prefix('.'))
-                .is_some_and(declares)
-            {
-                field.matched.store(true, Ordering::Relaxed);
-            }
-        }
-    }
-
     fn visit(&self, path: &str) {
         for field in &self.values {
             if path == field.path || descendant(path, &field.path) {
                 field.matched.store(true, Ordering::Relaxed);
             }
         }
+    }
+}
+
+/// A suffix of a selector being checked against a derived declaration.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Selector<'a> {
+    path: &'a str,
+    depth: usize,
+}
+
+impl<'a> Selector<'a> {
+    pub fn field(self) -> (&'a str, Self) {
+        let end = self.path.find(['.', '[']).unwrap_or(self.path.len());
+        let (name, path) = self.path.split_at(end);
+        (name, Self { path, ..self })
+    }
+
+    pub fn done(self) -> bool {
+        self.path.is_empty()
+    }
+
+    pub fn nested<T: Selective>(self, value: Option<&T>) -> bool {
+        self.depth < MAX_DEPTH
+            && self.path.strip_prefix('.').is_some_and(|path| {
+                T::__declares(
+                    value,
+                    Self {
+                        path,
+                        depth: self.depth + 1,
+                    },
+                )
+            })
+    }
+
+    pub fn index<T>(self, items: &[T], visit: impl FnOnce(&T, Self) -> bool) -> bool {
+        let Some((index, path)) = self.path.strip_prefix('[').and_then(|s| s.split_once(']'))
+        else {
+            return false;
+        };
+        if index.starts_with('+') || (index.starts_with('0') && index.len() > 1) {
+            return false;
+        }
+        index
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| items.get(i))
+            .is_some_and(|item| visit(item, Self { path, ..self }))
+    }
+
+    pub fn entry<'b, K: std::fmt::Display + 'b, V: 'b>(
+        self,
+        mut entries: impl Iterator<Item = (&'b K, &'b V)>,
+        visit: impl Fn(&K, &V, Self) -> bool,
+    ) -> bool {
+        if !self.path.starts_with("[\"") {
+            return false;
+        }
+        // Use the same escaped key spelling as execution, including non-string keys.
+        let mut buffer = Path::default();
+        entries.any(|(key, value)| {
+            let target = buffer.key(FieldTarget::new("", ""), key);
+            self.path
+                .strip_prefix(target.field_name())
+                .is_some_and(|path| visit(key, value, Self { path, ..self }))
+        })
     }
 }
 
@@ -109,14 +174,10 @@ pub(crate) enum Selection<'a> {
 
 impl Selection<'_> {
     pub(crate) fn includes(&self, path: &str) -> bool {
-        match self {
-            Self::Full => true,
-            Self::Partial(fields) => fields.partial(path),
-            Self::Except(fields) => fields.except(path),
-            Self::Filter(filter) => {
-                ancestors(path).all(|path| filter(&Namespace::new(path.to_owned())))
-            }
+        if let Self::Partial(fields) | Self::Except(fields) = self {
+            fields.visit(path);
         }
+        self.active(path)
     }
 
     pub(crate) fn active(&self, path: &str) -> bool {
@@ -200,7 +261,7 @@ mod tests {
         assert!(selection.includes("profile.email"));
         assert!(!selection.includes("profiled"));
         assert!(!selection.includes("profile.email_address"));
-        assert!(fields.verify().is_ok());
+        assert!(fields.verify(|_| false).is_ok());
     }
 
     #[test]
@@ -209,9 +270,9 @@ mod tests {
         let selection = Selection::Partial(&fields);
 
         assert!(selection.includes("items"));
-        assert!(fields.verify().is_err());
+        assert!(fields.verify(|_| false).is_err());
         assert!(selection.includes("items[0].email"));
-        assert!(fields.verify().is_ok());
+        assert!(fields.verify(|_| false).is_ok());
     }
 
     #[test]
