@@ -79,14 +79,17 @@ impl From<bool> for Outcome {
 
 pub(crate) type Run<'a> = Pin<Box<dyn Future<Output = Result<Outcome, Error>> + Send + 'a>>;
 
-pub(crate) trait Runner: Send + Sync {
+pub(crate) trait Metadata: Send + Sync {
     fn signature(&self) -> Signature;
     fn validate_params(&self, field: &Field<'_>) -> Result<(), Error>;
     fn validates_none(&self) -> bool;
+}
+
+pub(crate) trait Runner: Metadata {
     fn check<'a>(&'a self, field: &'a Field<'a>) -> Run<'a>;
 }
 
-impl<T: Rule> Runner for T {
+impl<T: Rule> Metadata for T {
     fn signature(&self) -> Signature {
         Rule::signature(self)
     }
@@ -96,6 +99,9 @@ impl<T: Rule> Runner for T {
     fn validates_none(&self) -> bool {
         Rule::validates_none(self)
     }
+}
+
+impl<T: Rule> Runner for T {
     fn check<'a>(&'a self, field: &'a Field<'a>) -> Run<'a> {
         Box::pin(async move { Rule::check(self, field).await.map(Outcome::from) })
     }

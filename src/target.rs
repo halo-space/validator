@@ -1,5 +1,4 @@
 use std::fmt::{self, Write as _};
-use std::io::Write as _;
 
 use crate::{Error, FieldError, Kind, Namespace, Params};
 
@@ -35,17 +34,16 @@ impl<'a> FieldTarget<'a> {
 #[derive(Default)]
 pub struct Path {
     bytes: Vec<u8>,
-    key: String,
+    text: String,
 }
 
 impl Path {
+    #[inline]
     pub fn index<'a>(&'a mut self, parent: FieldTarget<'a>, index: usize) -> FieldTarget<'a> {
-        self.bytes.clear();
-        self.bytes.extend_from_slice(parent.field_name.as_bytes());
-        self.bytes.push(b'[');
-        write!(&mut self.bytes, "{index}").expect("writing to a Vec");
-        self.bytes.push(b']');
-        self.target(parent.type_name)
+        self.text.clear();
+        self.text.push_str(parent.field_name);
+        write!(&mut self.text, "[{index}]").expect("writing to a String");
+        FieldTarget::new(parent.type_name, &self.text)
     }
 
     pub fn key<'a>(
@@ -53,12 +51,12 @@ impl Path {
         parent: FieldTarget<'a>,
         key: impl fmt::Display,
     ) -> FieldTarget<'a> {
-        self.key.clear();
-        write!(&mut self.key, "{key}").expect("formatting a map key");
+        self.text.clear();
+        write!(&mut self.text, "{key}").expect("formatting a map key");
         self.bytes.clear();
         self.bytes.extend_from_slice(parent.field_name.as_bytes());
         self.bytes.push(b'[');
-        serde_json::to_writer(&mut self.bytes, &self.key).expect("serializing a map key string");
+        serde_json::to_writer(&mut self.bytes, &self.text).expect("serializing a map key string");
         self.bytes.push(b']');
         self.target(parent.type_name)
     }

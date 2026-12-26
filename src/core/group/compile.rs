@@ -194,7 +194,7 @@ impl Group {
 
         match registry.get(name) {
             Some(Entry::Rule { handler, extension }) => {
-                let signature = handler.runner().signature();
+                let signature = handler.metadata().signature();
                 let params = signature.bind(name, params)?;
                 if let Some(inspect) = &mut aliases.inspect {
                     inspect(name, &signature, &params, *extension)?;

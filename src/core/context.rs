@@ -65,6 +65,17 @@ impl Context<'_> {
         Ok(())
     }
 
+    pub fn items<'a, T>(
+        &'a self,
+        field: &str,
+        items: &'a [T],
+    ) -> impl Iterator<Item = (usize, &'a T)> + 'a {
+        self.selection
+            .indices(field, items.len())
+            .map(move |i| (i, &items[i]))
+    }
+
+    #[inline]
     pub fn includes(&self, field: &str) -> bool {
         match self.selection {
             Selection::Filter(filter) => self.filtered(field, filter, false),
@@ -159,6 +170,43 @@ impl Default for Context<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Context, Fields};
+
+    #[test]
+    fn sparse_iteration_visits_only_selected_positions_in_index_order() {
+        let items = vec![0; 100_000];
+        let fields = Fields::new([
+            "items[99999].id",
+            "items[2].id",
+            "items[2].name",
+            "items[100000]",
+        ]);
+        let indices = Context::partial(&fields)
+            .items("items", &items)
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        assert_eq!(indices, [2, 99_999]);
+
+        let single = Fields::new(["items[99999]"]);
+        assert!(
+            Context::partial(&single)
+                .items("items", &items)
+                .map(|(i, _)| i)
+                .eq([99_999])
+        );
+        let parent = Fields::new(["items", "items[2]"]);
+        for ctx in [
+            Context::new(),
+            Context::except(&single),
+            Context::partial(&parent),
+            Context::filter(&|_| true),
+        ] {
+            assert!(
+                ctx.items("items", &items)
+                    .map(|(i, _)| i)
+                    .eq(0..items.len())
+            );
+        }
+    }
 
     #[test]
     fn partial_matches_only_field_boundaries() {

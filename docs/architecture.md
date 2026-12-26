@@ -61,6 +61,12 @@ rules, provider entries and aliases. Duplicate checks cover both tables.
 The first successful initialization publishes the complete built-in table.
 Later constructors skip registration of shared rules.
 
+The registry binds each built-in to a concrete handler. Execution awaits
+its future directly. Custom rules registered through the public API still
+use dynamic dispatch and boxed futures. Parameter preflight uses a separate
+metadata interface. Conditions that read sibling values and custom rules
+run their preflight on each applicable call.
+
 Use `Config::cache(capacity)` to configure the shared capacity for expression,
 group, spec, Schema and regex caches without exposing internal cache types.
 
@@ -137,6 +143,11 @@ comparisons cache whole-string lowercase mappings as needed. Bound parameters
 and errors share the original values. Mutating a clone through `insert`,
 `insert_list` or `insert_pairs` detaches its storage.
 
+`lowercase` and `uppercase` scan nonempty ASCII inputs without copying.
+`eq_ignore_case` and `ne_ignore_case` compare ASCII directly. Unicode
+comparisons use whole-string lowercase mappings and cache only the fixed
+parameter on the plan. Errors retain the original spelling.
+
 Each `partial` or `except` call builds a flat prefix tree over its selectors.
 Nested validation carries the current node and the parent's selection state.
 Only branching nodes need a hash lookup. The original selector order determines
@@ -146,6 +157,13 @@ rules. Unvisited map selectors are sorted separately so one traversal can
 resolve multiple suffixes under each key. After a fail-fast error, lookup
 stays limited to selectors relevant to that error. Filters reuse a thread-local string while calling the predicate,
 retaining at most 4 KiB per thread. The buffer is released before any await.
+
+For `partial` on vectors, arrays and slices, a single selected index
+addresses its element directly. Sparse multi-index requests lazily sort
+index edges by parent and numeric position once per call. Each collection
+visits its selected indices in ascending order. Selecting a parent or at
+least half the positions keeps the sequential scan, as do `except` and
+`filter`. The usual selection checks still run on each visited element.
 
 Derived nested collections await elements in order. Schema validation walks
 the compiled fields in depth-first order. Each request reuses a path string

@@ -17,36 +17,43 @@ impl Rule for CreditCard {
 
 impl Rule for LuhnChecksum {
     async fn check(&self, field: &Field<'_>) -> Result<bool, crate::Error> {
-        Ok(luhn_value(field).is_some_and(|value| valid_luhn(value.as_bytes())))
+        if let Some(value) = field.value().string() {
+            return Ok(valid_luhn(value.as_bytes()));
+        }
+        let number = match field.value().int() {
+            Some(n) => u128::try_from(n).ok(),
+            None => field.value().uint(),
+        };
+        Ok(number.is_some_and(valid_number))
     }
 }
 
 fn valid_credit_card(value: &str) -> bool {
-    let mut digits = String::with_capacity(value.len());
-
-    for segment in value.split(' ') {
-        if segment.len() < 3 {
+    let mut digits = [0; 19];
+    let mut len = 0;
+    for part in value.split(' ') {
+        if part.len() < 3 || part.len() > digits.len() - len {
             return false;
         }
-        digits.push_str(segment);
+        digits[len..len + part.len()].copy_from_slice(part.as_bytes());
+        len += part.len();
     }
-
-    (12..=19).contains(&digits.len()) && valid_luhn(digits.as_bytes())
+    len >= 12 && valid_luhn(&digits[..len])
 }
 
-fn luhn_value(field: &Field<'_>) -> Option<String> {
-    if let Some(value) = field.value().string() {
-        return Some(value.into_owned());
+fn valid_number(mut number: u128) -> bool {
+    if number < 10 {
+        return false;
     }
-
-    if let Some(value) = field.value().int() {
-        if value < 0 {
-            return None;
-        }
-        return Some(value.to_string());
+    // u128 has at most 39 decimal digits.
+    let mut digits = [0; 39];
+    let mut start = digits.len();
+    while number != 0 {
+        start -= 1;
+        digits[start] = b'0' + (number % 10) as u8;
+        number /= 10;
     }
-
-    field.value().uint().map(|value| value.to_string())
+    valid_luhn(&digits[start..])
 }
 
 fn valid_luhn(digits: &[u8]) -> bool {
@@ -55,10 +62,10 @@ fn valid_luhn(digits: &[u8]) -> bool {
     }
 
     let size = digits.len();
-    let mut sum = 0_u32;
+    let mut sum = 0_u64;
 
     for (index, byte) in digits.iter().enumerate() {
-        let value = u32::from(byte - b'0');
+        let value = u64::from(byte - b'0');
         if (size.is_multiple_of(2) && index.is_multiple_of(2))
             || (!size.is_multiple_of(2) && !index.is_multiple_of(2))
         {

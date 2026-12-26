@@ -1,4 +1,8 @@
+mod indices;
+
+use indices::parse_index;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Error, MAX_DEPTH, Namespace};
@@ -39,6 +43,9 @@ impl Paths {
 pub(crate) struct Fields<'a> {
     edges: HashMap<(usize, &'a str), usize>,
     nodes: Vec<Node<'a>>,
+    // Only sparse multi-index requests need a secondary index. Each
+    // (parent, index) occurs once, even with several selected descendants.
+    indices: OnceLock<Vec<(usize, usize)>>,
     ordered: Vec<(&'a str, usize)>,
 }
 
@@ -56,7 +63,7 @@ enum Children<'a> {
     #[default]
     Empty,
     One(&'a str, usize),
-    Many,
+    Many(usize),
 }
 
 impl<'a> Fields<'a> {
@@ -81,10 +88,13 @@ impl<'a> Fields<'a> {
                     Children::One(name, child) => {
                         edges.insert((id, *name), *child);
                         edges.insert((id, segment), next);
-                        *children = Children::Many;
+                        *children = Children::Many(2);
                         next
                     }
-                    Children::Many => *edges.entry((id, segment)).or_insert(next),
+                    Children::Many(count) => *edges.entry((id, segment)).or_insert_with(|| {
+                        *count += 1;
+                        next
+                    }),
                 };
                 if id == next {
                     nodes.push(Node::default());
@@ -97,6 +107,7 @@ impl<'a> Fields<'a> {
         }
         Self {
             edges,
+            indices: OnceLock::new(),
             nodes,
             ordered,
         }
@@ -194,7 +205,7 @@ impl Cursor<'_> {
         while let Some(parent) = self.node {
             let (label, next) = match self.fields.nodes[parent].children {
                 Children::One(name, id) => (name, Some(id)),
-                Children::Many => {
+                Children::Many(_) => {
                     let name = segments(path).next().expect("path has a first segment");
                     (name, self.fields.edges.get(&(parent, name)).copied())
                 }
@@ -272,17 +283,11 @@ impl<'a> Selector<'a> {
     }
 
     pub fn index<T>(self, items: &[T], visit: impl FnOnce(&T, Self) -> bool) -> bool {
-        let Some((index, path)) = self.path.strip_prefix('[').and_then(|s| s.split_once(']'))
-        else {
+        let Some((index, path)) = parse_index(self.path) else {
             return false;
         };
-        if index.starts_with('+') || (index.starts_with('0') && index.len() > 1) {
-            return false;
-        }
-        index
-            .parse::<usize>()
-            .ok()
-            .and_then(|i| items.get(i))
+        items
+            .get(index)
             .is_some_and(|item| visit(item, Self { path, ..self }))
     }
 

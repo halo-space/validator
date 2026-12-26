@@ -162,6 +162,10 @@ validator.filter(&user, |namespace| namespace.as_str().starts_with("profile")).a
 例如 `["profile", "profile.email"]`。拼错字段、下标越界或 Map 键不存在时，完整遍历会返回
 `Error::UnknownField`。结构体回调上报的错误路径不会改变选择路径的合法性。
 
+对使用 `dive` 的 Vec、数组和切片，可以写 `validator.partial(&batch, ["ids[99]", "ids[2]"]).await?`。
+只选少量位置时会直接定位元素。校验顺序仍按下标从小到大，同一下标重复指定只访问一次。
+选中父级 `ids` 会检查整个集合。下标从零开始，不能带正号或多余的前导零。
+
 ## 6. 单值校验
 
 不需要定义结构体时，可以直接传入值和规则表达式：
@@ -372,6 +376,8 @@ async fn main() -> Result<(), Error> {
 从 `0.5.20` 起，`Config::cache(capacity)` 也设置正则缓存容量。频繁使用同一条正则时可保留 `compile::<String>()` 返回的计划。即使该模式已被缓存淘汰，执行已有计划也无需重新编译。`cache(0)` 关闭跨绑定复用，反复调用 `value` 会重新编译正则。大量动态模式应限制长期持有的计划数量。
 
 `length(min=2,max=20)` 和 `range(min=2,max=20)` 在检查字符串时只统计一次 Unicode 标量值。单独写成 `min=2,max=20` 仍会执行两条独立规则。`containsany` 和 `excludesall` 按单个 Unicode 标量值精确匹配，保留大小写和组合字符的区别。
+
+`lowercase` 和 `uppercase` 直接扫描非空 ASCII 字符串。`eq_ignore_case` 和 `ne_ignore_case` 在两侧都是 ASCII 时直接比较，遇到非 ASCII 字符时按整串 Unicode 小写形式比较。复用校验计划时只缓存固定参数的小写形式，不保存请求值。错误信息中的参数保留原始拼写。
 
 ```rust
 use halo::validator::prelude::*;

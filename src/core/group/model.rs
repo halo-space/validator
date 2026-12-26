@@ -61,7 +61,7 @@ impl Leaf {
         !matches!(
             self,
             Self::Rule {
-                handler: crate::rules::Handler::Erased(_),
+                handler: crate::rules::Handler::Erased(_) | crate::rules::Handler::Condition(_),
                 ..
             }
         )

@@ -1,6 +1,7 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
-use super::{Param, Params};
+use super::{Param, Params, Parsed};
 
 const SMALL: usize = 8;
 
@@ -10,6 +11,31 @@ pub(super) enum Lowercase {
 }
 
 impl Params {
+    pub(crate) fn eq_ignore_case(&self, name: &str, value: &str) -> Option<bool> {
+        let bound = self.values().get(name)?;
+        let Param::Text(expected) = &bound.value else {
+            return None;
+        };
+        let ascii = value.is_ascii();
+        if ascii && expected.is_ascii() {
+            return Some(value.eq_ignore_ascii_case(expected));
+        }
+
+        // Preserve whole-string lowercase mappings (e.g. final sigma).
+        // Only the fixed parameter belongs to the plan, never caller data.
+        let parsed = bound
+            .parsed
+            .get_or_init(|| Arc::new(Parsed::Lowercase(expected.to_lowercase())));
+        let Parsed::Lowercase(lower) = parsed.as_ref() else {
+            unreachable!("case comparisons have their own bound parameter")
+        };
+        Some(if ascii {
+            value.eq_ignore_ascii_case(lower)
+        } else {
+            value.to_lowercase() == *lower
+        })
+    }
+
     pub(crate) fn contains_ignore_case(&self, name: &str, value: &str) -> Option<bool> {
         let bound = self.values().get(name)?;
         let Param::List(values) = &bound.value else {

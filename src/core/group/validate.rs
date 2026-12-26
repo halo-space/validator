@@ -168,7 +168,7 @@ impl Group {
             Leaf::Rule {
                 params, handler, ..
             } => Self::with_field(target, value, context, params, scope, |field| {
-                handler.runner().validate_params(field)
+                handler.metadata().validate_params(field)
             }),
             Leaf::OmitEmpty => Ok(()),
         }

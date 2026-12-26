@@ -53,6 +53,7 @@ struct Labels {
 async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     check_lookup_budgets().await;
     text_budgets().await;
+    execution_budgets().await;
     branch_budgets().await;
     serde_budgets().await;
     parameter_budgets().await;
@@ -499,5 +500,38 @@ async fn text_budgets() {
         if round == 2 {
             assert_eq!(characters, 0, "warm character sets");
         }
+    }
+}
+
+async fn execution_budgets() {
+    let v = Validator::new();
+    let lower = "abc-19".repeat(4096);
+    let upper = lower.to_ascii_uppercase();
+    for (rule, input) in [
+        ("ascii", "abc"),
+        ("lowercase", lower.as_str()),
+        ("uppercase", upper.as_str()),
+        ("eq_ignore_case=AbC", "aBc"),
+        ("ne_ignore_case=AbC", "xyz"),
+        #[cfg(feature = "format")]
+        ("email", "john@example.org"),
+        #[cfg(feature = "format")]
+        ("latitude", "3.12"),
+        #[cfg(feature = "format")]
+        ("longitude", "-143.123"),
+        #[cfg(feature = "format")]
+        ("luhn_checksum", "79927398713"),
+        #[cfg(feature = "network")]
+        ("ip", "127.0.0.1"),
+    ] {
+        let plan = v.compile::<&str>(rule).unwrap();
+        plan.check(&input).await.unwrap();
+        ALLOC.store(0, Relaxed);
+        BYTES.store(0, Relaxed);
+        for _ in 0..32 {
+            plan.check(&input).await.unwrap();
+        }
+        let counts = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+        assert_eq!(counts, (0, 0), "{rule}");
     }
 }

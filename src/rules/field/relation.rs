@@ -1,3 +1,4 @@
+use crate::rules::Handler;
 use std::cmp::Ordering;
 
 use crate::core::{Error, Registry};
@@ -15,8 +16,8 @@ enum Relation {
     Excludes,
 }
 
-#[derive(Debug)]
-struct Compare(Relation);
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Compare(Relation);
 
 impl Rule for Compare {
     fn signature(&self) -> Signature {
@@ -40,14 +41,18 @@ impl Rule for Compare {
 }
 
 pub(super) fn load(registry: &mut Registry) -> Result<(), Error> {
-    registry.rule("eq_field", Compare(Relation::Eq))?;
-    registry.rule("ne_field", Compare(Relation::Ne))?;
-    registry.rule("gt_field", Compare(Relation::Gt))?;
-    registry.rule("gte_field", Compare(Relation::Gte))?;
-    registry.rule("lt_field", Compare(Relation::Lt))?;
-    registry.rule("lte_field", Compare(Relation::Lte))?;
-    registry.rule("fieldcontains", Compare(Relation::Contains))?;
-    registry.rule("fieldexcludes", Compare(Relation::Excludes))?;
+    for (name, relation) in [
+        ("eq_field", Relation::Eq),
+        ("ne_field", Relation::Ne),
+        ("gt_field", Relation::Gt),
+        ("gte_field", Relation::Gte),
+        ("lt_field", Relation::Lt),
+        ("lte_field", Relation::Lte),
+        ("fieldcontains", Relation::Contains),
+        ("fieldexcludes", Relation::Excludes),
+    ] {
+        registry.handler(name.into(), Handler::Relation(Compare(relation)))?;
+    }
     Ok(())
 }
 

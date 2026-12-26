@@ -31,24 +31,29 @@ use string::{
     Uppercase,
 };
 
-// Common built-ins have concrete futures. Extensions use the erased Runner boundary.
+// Keep registration and direct dispatch in the same feature-gated table.
+// Only user extensions require a type-erased future.
 macro_rules! handlers {
-    ($($tag:literal => $name:ident),+ $(,)?) => {
+    ($($gate:meta => { $($tag:literal => $name:ident,)+ })+) => {
         #[derive(Clone)]
         pub(crate) enum Handler {
-            $($name,)+
+            $($(#[cfg($gate)] $name,)+)+
             #[cfg(feature = "format")]
             Regex(Regex),
+            Relation(field::Compare),
+            Condition(field::Check),
             Erased(std::sync::Arc<dyn crate::core::Runner>),
         }
 
-        fn load_common(registry: &mut Registry) -> Result<(), Error> {
-            $(registry.handler($tag.into(), Handler::$name)?;)+
-            Ok(())
+        pub(crate) fn load(registry: &mut Registry) -> Result<(), Error> {
+            $(
+                #[cfg($gate)]
+                { $(registry.handler($tag.into(), Handler::$name)?;)+ }
+            )+
+            field::load(registry)
         }
 
         impl Handler {
-            // Bind stateful built-ins once per action, before sharing it.
             pub(crate) fn bind(&self, _params: &crate::Params) -> Self {
                 match self {
                     #[cfg(feature = "format")]
@@ -57,46 +62,163 @@ macro_rules! handlers {
                 }
             }
 
-            pub(crate) fn runner(&self) -> &dyn crate::core::Runner {
+            pub(crate) fn metadata(&self) -> &dyn crate::core::Metadata {
                 match self {
-                    $(Self::$name => &$name,)+
+                    $($(#[cfg($gate)] Self::$name => &$name,)+)+
                     #[cfg(feature = "format")]
                     Self::Regex(rule) => rule,
+                    Self::Relation(rule) => rule,
+                    Self::Condition(rule) => rule,
                     Self::Erased(rule) => rule.as_ref(),
                 }
             }
 
             pub(crate) async fn check(&self, field: &crate::Field<'_>) -> Result<Outcome, Error> {
-                match self {
-                    $(Self::$name => crate::Rule::check(&$name, field).await.map(Outcome::from),)+
+                let result = match self {
+                    $($(#[cfg($gate)] Self::$name => crate::Rule::check(&$name, field).await,)+)+
                     #[cfg(feature = "format")]
-                    Self::Regex(rule) => crate::Rule::check(rule, field).await.map(Outcome::from),
-                    Self::Erased(rule) => rule.check(field).await,
-                }
+                    Self::Regex(rule) => crate::Rule::check(rule, field).await,
+                    Self::Relation(rule) => crate::Rule::check(rule, field).await,
+                    Self::Condition(rule) => return rule.check(field).await,
+                    Self::Erased(rule) => return rule.check(field).await,
+                };
+                result.map(Outcome::from)
             }
         }
     };
 }
 
 handlers! {
-    "required" => Required,
-    "isdefault" => IsDefault,
-    "length" => Length,
-    "min" => Min,
-    "max" => Max,
-    "eq" => Eq,
-    "ne" => Ne,
-    "gt" => Gt,
-    "gte" => Gte,
-    "lt" => Lt,
-    "lte" => Lte,
-    "range" => Range,
-    "oneof" => OneOf,
-    "noneof" => NoneOf,
-    "oneofci" => OneOfCi,
-    "noneofci" => NoneOfCi,
-    "containsany" => ContainsAny,
-    "excludesall" => ExcludesAll,
+    all() => {
+        "required" => Required,
+        "isdefault" => IsDefault,
+        "length" => Length,
+        "min" => Min,
+        "max" => Max,
+        "eq" => Eq,
+        "ne" => Ne,
+        "gt" => Gt,
+        "gte" => Gte,
+        "lt" => Lt,
+        "lte" => Lte,
+        "range" => Range,
+        "oneof" => OneOf,
+        "noneof" => NoneOf,
+        "oneofci" => OneOfCi,
+        "noneofci" => NoneOfCi,
+        "containsany" => ContainsAny,
+        "excludesall" => ExcludesAll,
+        "eq_ignore_case" => EqIgnoreCase,
+        "ne_ignore_case" => NeIgnoreCase,
+        "unique" => Unique,
+        "contains" => Contains,
+        "containsrune" => ContainsRune,
+        "excludes" => Excludes,
+        "excludesrune" => ExcludesRune,
+        "startswith" => StartsWith,
+        "endswith" => EndsWith,
+        "startsnotwith" => StartsNotWith,
+        "endsnotwith" => EndsNotWith,
+        "ascii" => Ascii,
+        "printascii" => PrintAscii,
+        "multibyte" => Multibyte,
+        "alpha" => Alpha,
+        "alphaspace" => AlphaSpace,
+        "alphaunicode" => AlphaUnicode,
+        "alphanum" => Alphanum,
+        "alphanumspace" => AlphanumSpace,
+        "alphanumunicode" => AlphanumUnicode,
+        "numeric" => Numeric,
+        "number" => Number,
+        "lowercase" => Lowercase,
+        "uppercase" => Uppercase,
+        "boolean" => Boolean,
+    }
+    feature = "format" => {
+        "email" => Email,
+        "json" => Json,
+        "datetime" => DateTime,
+        "e164" => E164,
+        "base32" => Base32,
+        "base64" => Base64,
+        "base64url" => Base64Url,
+        "base64rawurl" => Base64RawUrl,
+        "hexadecimal" => Hexadecimal,
+        "url_encoded" => UrlEncoded,
+        "html" => Html,
+        "html_encoded" => HtmlEncoded,
+        "jwt" => Jwt,
+        "mac" => Mac,
+        "semver" => Semver,
+        "origin" => Origin,
+        "datauri" => DataUri,
+        "latitude" => Latitude,
+        "longitude" => Longitude,
+        "ssn" => Ssn,
+        "md4" => Md4,
+        "md5" => Md5,
+        "sha256" => Sha256,
+        "sha384" => Sha384,
+        "sha512" => Sha512,
+        "ripemd128" => Ripemd128,
+        "ripemd160" => Ripemd160,
+        "tiger128" => Tiger128,
+        "tiger160" => Tiger160,
+        "tiger192" => Tiger192,
+        "eth_addr" => EthAddr,
+        "mongodb" => Mongodb,
+        "mongodb_connection_string" => MongodbConnectionString,
+        "dns_rfc1035_label" => DnsRfc1035Label,
+        "cve" => Cve,
+        "cron" => Cron,
+        "ein" => Ein,
+        "bic_iso_9362_2014" => BicIso93622014,
+        "bic" => Bic,
+        "isbn" => Isbn,
+        "isbn10" => Isbn10,
+        "isbn13" => Isbn13,
+        "issn" => Issn,
+        "credit_card" => CreditCard,
+        "luhn_checksum" => LuhnChecksum,
+        "hexcolor" => HexColor,
+        "rgb" => Rgb,
+        "rgba" => Rgba,
+        "hsl" => Hsl,
+        "hsla" => Hsla,
+        "cmyk" => Cmyk,
+    }
+    feature = "network" => {
+        "url" => Url,
+        "uri" => Uri,
+        "http" => Http,
+        "https" => Https,
+        "ip" => Ip,
+        "ipv4" => Ipv4,
+        "ipv6" => Ipv6,
+        "cidr" => Cidr,
+        "cidrv4" => Cidrv4,
+        "cidrv6" => Cidrv6,
+        "hostname" => Hostname,
+        "hostname_port" => HostnamePort,
+        "hostname_rfc1123" => HostnameRfc1123,
+        "fqdn" => Fqdn,
+        "port" => Port,
+        "uuid" => Uuid,
+        "uuid3" => Uuid3,
+        "uuid4" => Uuid4,
+        "uuid5" => Uuid5,
+        "uuid_rfc4122" => UuidRfc4122,
+        "uuid3_rfc4122" => Uuid3Rfc4122,
+        "uuid4_rfc4122" => Uuid4Rfc4122,
+        "uuid5_rfc4122" => Uuid5Rfc4122,
+        "ulid" => Ulid,
+        "tcp4" => Tcp4,
+        "tcp6" => Tcp6,
+        "tcp" => Tcp,
+        "udp4" => Udp4,
+        "udp6" => Udp6,
+        "udp" => Udp,
+    }
 }
 
 #[cfg(feature = "format")]
@@ -110,131 +232,5 @@ impl Handler {
 pub(crate) fn load_local(_registry: &mut Registry) -> Result<(), Error> {
     #[cfg(feature = "format")]
     _registry.handler("regex".into(), Handler::regex(crate::core::CAPACITY))?;
-    Ok(())
-}
-
-pub(crate) fn load(registry: &mut Registry) -> Result<(), Error> {
-    load_common(registry)?;
-    registry.rule("eq_ignore_case", EqIgnoreCase)?;
-    registry.rule("ne_ignore_case", NeIgnoreCase)?;
-    registry.rule("unique", Unique)?;
-    registry.rule("contains", Contains)?;
-    registry.rule("containsrune", ContainsRune)?;
-    registry.rule("excludes", Excludes)?;
-    registry.rule("excludesrune", ExcludesRune)?;
-    registry.rule("startswith", StartsWith)?;
-    registry.rule("endswith", EndsWith)?;
-    registry.rule("startsnotwith", StartsNotWith)?;
-    registry.rule("endsnotwith", EndsNotWith)?;
-    registry.rule("ascii", Ascii)?;
-    registry.rule("printascii", PrintAscii)?;
-    registry.rule("multibyte", Multibyte)?;
-    registry.rule("alpha", Alpha)?;
-    registry.rule("alphaspace", AlphaSpace)?;
-    registry.rule("alphaunicode", AlphaUnicode)?;
-    registry.rule("alphanum", Alphanum)?;
-    registry.rule("alphanumspace", AlphanumSpace)?;
-    registry.rule("alphanumunicode", AlphanumUnicode)?;
-    registry.rule("numeric", Numeric)?;
-    registry.rule("number", Number)?;
-    registry.rule("lowercase", Lowercase)?;
-    registry.rule("uppercase", Uppercase)?;
-    registry.rule("boolean", Boolean)?;
-    field::load(registry)?;
-    #[cfg(feature = "format")]
-    load_format(registry)?;
-    #[cfg(feature = "network")]
-    load_network(registry)?;
-    Ok(())
-}
-
-#[cfg(feature = "format")]
-fn load_format(registry: &mut Registry) -> Result<(), Error> {
-    registry.rule("email", Email)?;
-    registry.rule("json", Json)?;
-    registry.rule("datetime", DateTime)?;
-    registry.rule("e164", E164)?;
-    registry.rule("base32", Base32)?;
-    registry.rule("base64", Base64)?;
-    registry.rule("base64url", Base64Url)?;
-    registry.rule("base64rawurl", Base64RawUrl)?;
-    registry.rule("hexadecimal", Hexadecimal)?;
-    registry.rule("url_encoded", UrlEncoded)?;
-    registry.rule("html", Html)?;
-    registry.rule("html_encoded", HtmlEncoded)?;
-    registry.rule("jwt", Jwt)?;
-    registry.rule("mac", Mac)?;
-    registry.rule("semver", Semver)?;
-    registry.rule("origin", Origin)?;
-    registry.rule("datauri", DataUri)?;
-    registry.rule("latitude", Latitude)?;
-    registry.rule("longitude", Longitude)?;
-    registry.rule("ssn", Ssn)?;
-    registry.rule("md4", Md4)?;
-    registry.rule("md5", Md5)?;
-    registry.rule("sha256", Sha256)?;
-    registry.rule("sha384", Sha384)?;
-    registry.rule("sha512", Sha512)?;
-    registry.rule("ripemd128", Ripemd128)?;
-    registry.rule("ripemd160", Ripemd160)?;
-    registry.rule("tiger128", Tiger128)?;
-    registry.rule("tiger160", Tiger160)?;
-    registry.rule("tiger192", Tiger192)?;
-    registry.rule("eth_addr", EthAddr)?;
-    registry.rule("mongodb", Mongodb)?;
-    registry.rule("mongodb_connection_string", MongodbConnectionString)?;
-    registry.rule("dns_rfc1035_label", DnsRfc1035Label)?;
-    registry.rule("cve", Cve)?;
-    registry.rule("cron", Cron)?;
-    registry.rule("ein", Ein)?;
-    registry.rule("bic_iso_9362_2014", BicIso93622014)?;
-    registry.rule("bic", Bic)?;
-    registry.rule("isbn", Isbn)?;
-    registry.rule("isbn10", Isbn10)?;
-    registry.rule("isbn13", Isbn13)?;
-    registry.rule("issn", Issn)?;
-    registry.rule("credit_card", CreditCard)?;
-    registry.rule("luhn_checksum", LuhnChecksum)?;
-    registry.rule("hexcolor", HexColor)?;
-    registry.rule("rgb", Rgb)?;
-    registry.rule("rgba", Rgba)?;
-    registry.rule("hsl", Hsl)?;
-    registry.rule("hsla", Hsla)?;
-    registry.rule("cmyk", Cmyk)?;
-    Ok(())
-}
-
-#[cfg(feature = "network")]
-fn load_network(registry: &mut Registry) -> Result<(), Error> {
-    registry.rule("url", Url)?;
-    registry.rule("uri", Uri)?;
-    registry.rule("http", Http)?;
-    registry.rule("https", Https)?;
-    registry.rule("ip", Ip)?;
-    registry.rule("ipv4", Ipv4)?;
-    registry.rule("ipv6", Ipv6)?;
-    registry.rule("cidr", Cidr)?;
-    registry.rule("cidrv4", Cidrv4)?;
-    registry.rule("cidrv6", Cidrv6)?;
-    registry.rule("hostname", Hostname)?;
-    registry.rule("hostname_port", HostnamePort)?;
-    registry.rule("hostname_rfc1123", HostnameRfc1123)?;
-    registry.rule("fqdn", Fqdn)?;
-    registry.rule("port", Port)?;
-    registry.rule("uuid", Uuid)?;
-    registry.rule("uuid3", Uuid3)?;
-    registry.rule("uuid4", Uuid4)?;
-    registry.rule("uuid5", Uuid5)?;
-    registry.rule("uuid_rfc4122", UuidRfc4122)?;
-    registry.rule("uuid3_rfc4122", Uuid3Rfc4122)?;
-    registry.rule("uuid4_rfc4122", Uuid4Rfc4122)?;
-    registry.rule("uuid5_rfc4122", Uuid5Rfc4122)?;
-    registry.rule("ulid", Ulid)?;
-    registry.rule("tcp4", Tcp4)?;
-    registry.rule("tcp6", Tcp6)?;
-    registry.rule("tcp", Tcp)?;
-    registry.rule("udp4", Udp4)?;
-    registry.rule("udp6", Udp6)?;
-    registry.rule("udp", Udp)?;
     Ok(())
 }

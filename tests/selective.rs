@@ -570,3 +570,66 @@ async fn quoted_keys_and_filtered_callbacks_keep_complete_paths() {
         expected
     );
 }
+
+#[tokio::test]
+async fn sparse_dive_preserves_numeric_order_and_reports_unknown_indices() {
+    #[derive(Validate)]
+    struct Batch<'a> {
+        #[validate(dive(dive(required)))]
+        rows: Vec<Vec<u8>>,
+        #[validate(dive(required))]
+        fixed: [u8; 32],
+        #[validate(dive(required))]
+        slice: &'a [u8],
+    }
+    let input = Batch {
+        rows: vec![vec![0; 32]; 32],
+        fixed: [0; 32],
+        slice: &[0; 32],
+    };
+    let paths = [
+        "slice[31]",
+        "rows[20][11]",
+        "rows[2][21]",
+        "fixed[10]",
+        "rows[2][1]",
+        "fixed[2]",
+        "rows[2][1]",
+        "rows[20][3]",
+    ];
+    let expected = [
+        "Batch.rows[2][1]",
+        "Batch.rows[2][21]",
+        "Batch.rows[20][3]",
+        "Batch.rows[20][11]",
+        "Batch.fixed[2]",
+        "Batch.fixed[10]",
+        "Batch.slice[31]",
+    ];
+    for fast in [false, true] {
+        let v = Validator::from(Config::new().fail_fast(fast));
+        let items = namespaces(v.partial(&input, paths).await.unwrap_err());
+        assert_eq!(items, if fast { &expected[..1] } else { &expected[..] });
+    }
+    let v = Validator::new();
+    for bad in [
+        "rows[2][+1]",
+        "rows[2][01]",
+        "rows[32][0]",
+        "slice[18446744073709551616]",
+        "fixed[32]",
+    ] {
+        let err = v
+            .partial(&input, ["rows[2][0]", bad, "fixed[999]"])
+            .await
+            .unwrap_err();
+        assert!(matches!(err,Error::UnknownField{field} if field==bad));
+    }
+    let all = namespaces(
+        v.partial(&input, ["rows[2]", "rows[2][7]"])
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(all.len(), 32);
+    assert_eq!(all.last().unwrap(), "Batch.rows[2][31]");
+}

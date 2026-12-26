@@ -247,7 +247,7 @@ pub(super) fn build_checks(
                         &value,
                         quote! {
                             let mut path = #crate_path::__private::Path::default();
-                            for (index, item) in (#value).iter().enumerate() {
+                            for (index, item) in context.items((#target).field_name(), &(#value)[..]) {
                                 let item_target = path.index(#target, index);
                                 if context.includes(item_target.field_name()) {
                                     let mut skip_rest = false;

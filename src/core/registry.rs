@@ -49,13 +49,6 @@ impl Registry {
         }
     }
 
-    pub(crate) fn rule<R>(&mut self, name: impl Into<String>, rule: R) -> Result<(), Error>
-    where
-        R: Runner + 'static,
-    {
-        self.handler(name.into(), Handler::Erased(Arc::new(rule)))
-    }
-
     pub(crate) fn handler(&mut self, name: String, handler: Handler) -> Result<(), Error> {
         self.insert(name, handler, false)
     }
@@ -142,8 +135,25 @@ fn validate_name(name: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Registry;
+    use super::{Entry, Handler, Registry};
     use crate::Error;
+
+    #[test]
+    fn all_builtins_dispatch_directly() {
+        let registry = Registry::new().unwrap();
+        for name in registry.rule_names() {
+            assert!(
+                !matches!(
+                    registry.get(name),
+                    Some(Entry::Rule {
+                        handler: Handler::Erased(_),
+                        ..
+                    })
+                ),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn configurations_share_only_stateless_entries() {

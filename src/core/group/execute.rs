@@ -190,7 +190,7 @@ impl Group {
                 Outcome::Pass
             });
         };
-        if value.is_none() && !handler.runner().validates_none() {
+        if value.is_none() && !handler.metadata().validates_none() {
             return Ok(Outcome::Pass);
         }
 

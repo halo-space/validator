@@ -557,3 +557,97 @@ async fn text_rules_work_with_derive_and_dynamic_schema_types() {
         );
     }
 }
+
+#[tokio::test]
+async fn case_plans_preserve_whole_string_unicode_mapping_and_original_params() {
+    let v = Validator::new();
+    let words = [
+        "",
+        "A",
+        "a",
+        "ß",
+        "SS",
+        "İ",
+        "I",
+        "i\u{307}",
+        "K",
+        "K",
+        "Σ",
+        "ΟΣ",
+        "οσ",
+        "ος",
+        "ὈΔΥΣΣΕΎΣ",
+        "ω",
+        "𐐀",
+        "É",
+        "e\u{301}",
+        "😊",
+        "123",
+    ];
+    for expected in words {
+        let eq = v
+            .compile::<&str>(format!("eq_ignore_case='{expected}'"))
+            .unwrap();
+        let ne = v
+            .compile::<&str>(format!("ne_ignore_case='{expected}'"))
+            .unwrap();
+        for actual in words {
+            let same = actual.to_lowercase() == expected.to_lowercase();
+            let result = eq.check(&actual).await;
+            assert_eq!(result.is_ok(), same, "{actual} vs {expected}");
+            assert_eq!(ne.check(&actual).await.is_ok(), !same);
+            if let Err(Error::Failed(errors)) = result {
+                assert_eq!(errors[0].params().text("value"), Some(expected));
+            }
+        }
+        assert_eq!(
+            v.value(&expected, "lowercase").await.is_ok(),
+            !expected.is_empty() && expected == expected.to_lowercase()
+        );
+        assert_eq!(
+            v.value(&expected, "uppercase").await.is_ok(),
+            !expected.is_empty() && expected == expected.to_uppercase()
+        );
+    }
+}
+
+#[cfg(feature = "format")]
+#[tokio::test]
+async fn numeric_coordinates_and_checksums_keep_their_boundaries() {
+    let v = Validator::new();
+    for (rule, limit) in [("latitude", 90_f64), ("longitude", 180_f64)] {
+        for n in [limit, -limit, limit.next_down(), -0.0, f64::MIN_POSITIVE] {
+            v.value(&n, rule).await.unwrap();
+        }
+        for n in [
+            limit.next_up(),
+            -limit.next_up(),
+            f64::NAN,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+        ] {
+            assert!(v.value(&n, rule).await.is_err());
+        }
+        assert!(v.value(&i128::MIN, rule).await.is_err());
+        assert!(v.value(&u128::MAX, rule).await.is_err());
+    }
+    let checksum = v.compile::<u128>("luhn_checksum").unwrap();
+    for n in (0..1000).chain([79927398713, 10000000116, u128::MAX]) {
+        assert_eq!(
+            checksum.check(&n).await.is_ok(),
+            v.value(&n.to_string(), "luhn_checksum").await.is_ok(),
+            "{n}"
+        );
+    }
+    assert!(v.value(&-79927398713_i64, "luhn_checksum").await.is_err());
+    for input in ["4624 7482 3324 9780", "4624748233249780"] {
+        v.value(&input, "credit_card").await.unwrap();
+    }
+    for input in [
+        "46 24748233249780",
+        "4624 7482 3324 9780 ",
+        "00000000000000000000",
+    ] {
+        assert!(v.value(&input, "credit_card").await.is_err());
+    }
+}

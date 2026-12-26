@@ -15,7 +15,5 @@ impl Rule for EqIgnoreCase {
 
 pub(super) fn compare(field: &Field<'_>) -> Option<bool> {
     let value = field.value().string()?;
-    let expected = field.params().text("value")?;
-
-    Some(value.to_lowercase() == expected.to_lowercase())
+    field.params().eq_ignore_case("value", &value)
 }

@@ -1,4 +1,5 @@
-use crate::core::{Error, Outcome, Registry, Run, Runner};
+use crate::core::{Error, Metadata, Outcome, Registry};
+use crate::rules::Handler;
 use crate::{Field, Kind, Signature, Value};
 
 #[derive(Clone, Copy, Debug)]
@@ -18,10 +19,10 @@ enum Condition {
     ExcludedWithoutAll,
 }
 
-#[derive(Debug)]
-struct Check(Condition);
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Check(Condition);
 
-impl Runner for Check {
+impl Metadata for Check {
     fn signature(&self) -> Signature {
         match self.0 {
             Condition::RequiredIf
@@ -57,14 +58,10 @@ impl Runner for Check {
         }
         Ok(())
     }
-
-    fn check<'a>(&'a self, field: &'a Field<'a>) -> Run<'a> {
-        Box::pin(async move { self.evaluate(field) })
-    }
 }
 
 impl Check {
-    fn evaluate(&self, field: &Field<'_>) -> Result<Outcome, Error> {
+    pub(crate) async fn check(&self, field: &Field<'_>) -> Result<Outcome, Error> {
         let required = field.value().required();
         let any_satisfies_required =
             || fields(field).any(|value| value.is_some_and(Value::required));
@@ -97,19 +94,26 @@ impl Check {
 }
 
 pub(super) fn load(registry: &mut Registry) -> Result<(), Error> {
-    registry.rule("required_if", Check(Condition::RequiredIf))?;
-    registry.rule("required_unless", Check(Condition::RequiredUnless))?;
-    registry.rule("skip_unless", Check(Condition::SkipUnless))?;
-    registry.rule("required_with", Check(Condition::RequiredWith))?;
-    registry.rule("required_with_all", Check(Condition::RequiredWithAll))?;
-    registry.rule("required_without", Check(Condition::RequiredWithout))?;
-    registry.rule("required_without_all", Check(Condition::RequiredWithoutAll))?;
-    registry.rule("excluded_if", Check(Condition::ExcludedIf))?;
-    registry.rule("excluded_unless", Check(Condition::ExcludedUnless))?;
-    registry.rule("excluded_with", Check(Condition::ExcludedWith))?;
-    registry.rule("excluded_with_all", Check(Condition::ExcludedWithAll))?;
-    registry.rule("excluded_without", Check(Condition::ExcludedWithout))?;
-    registry.rule("excluded_without_all", Check(Condition::ExcludedWithoutAll))?;
+    for condition in [
+        Condition::RequiredIf,
+        Condition::RequiredUnless,
+        Condition::SkipUnless,
+        Condition::RequiredWith,
+        Condition::RequiredWithAll,
+        Condition::RequiredWithout,
+        Condition::RequiredWithoutAll,
+        Condition::ExcludedIf,
+        Condition::ExcludedUnless,
+        Condition::ExcludedWith,
+        Condition::ExcludedWithAll,
+        Condition::ExcludedWithout,
+        Condition::ExcludedWithoutAll,
+    ] {
+        registry.handler(
+            condition.name().into(),
+            Handler::Condition(Check(condition)),
+        )?;
+    }
     Ok(())
 }
 

@@ -21,6 +21,7 @@ pub(crate) struct Limits {
 enum Parsed {
     Limits(Limits),
     Characters(OnceLock<characters::Set>),
+    Lowercase(String),
     List(List),
 }
 

@@ -29,24 +29,6 @@ pub(super) enum Relation {
     Lte,
 }
 
-pub(super) fn satisfies(
-    field: &Field<'_>,
-    limit_name: &str,
-    relation: Relation,
-) -> Result<bool, Error> {
-    let limit = field.params().text(limit_name);
-
-    if field.value().kind() == Kind::Time {
-        if let Some(limit) = limit {
-            return Err(invalid_time_parameter(limit_name, limit));
-        }
-
-        return Ok(limit_name == "value" && time_satisfies_now(field, relation));
-    }
-
-    value_satisfies(field, limit_name, relation)
-}
-
 // Count Unicode scalars once for both bounds. Never retain an input's
 // length on the compiled plan, which can be shared across concurrent calls.
 pub(super) fn within(field: &Field<'_>) -> Result<bool, Error> {
@@ -277,7 +259,7 @@ fn value_equals(field: &Field<'_>, limit: &str) -> Result<bool, Error> {
     }
 }
 
-fn value_satisfies(field: &Field<'_>, name: &str, relation: Relation) -> Result<bool, Error> {
+pub(super) fn satisfies(field: &Field<'_>, name: &str, relation: Relation) -> Result<bool, Error> {
     match field.value().kind() {
         Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
             let limit = signed_limit(field, name)?;
@@ -314,9 +296,11 @@ fn value_satisfies(field: &Field<'_>, name: &str, relation: Relation) -> Result<
                 .float()
                 .is_some_and(|value| float_satisfies(value, limit, relation)))
         }
-        Kind::Bool | Kind::Option | Kind::Time | Kind::Other => {
-            Err(invalid_kind(name, field.value().kind()))
-        }
+        Kind::Time => match field.params().text(name) {
+            Some(limit) => Err(invalid_time_parameter(name, limit)),
+            None => Ok(name == "value" && time_satisfies_now(field, relation)),
+        },
+        kind => Err(invalid_kind(name, kind)),
     }
 }
 
