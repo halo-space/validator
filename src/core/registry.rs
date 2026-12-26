@@ -7,7 +7,7 @@ use crate::rules::Handler;
 
 #[derive(Clone)]
 pub(crate) enum Entry {
-    Rule(Handler),
+    Rule { handler: Handler, extension: bool },
     Alias(Vec<Expr>),
 }
 
@@ -50,11 +50,25 @@ impl Registry {
     }
 
     pub(crate) fn handler(&mut self, name: String, handler: Handler) -> Result<(), Error> {
+        self.insert(name, handler, false)
+    }
+
+    // Public extensions may consult any sibling, even with a plain signature.
+    // Built-in rules can have validator-local state without reading siblings.
+    pub(crate) fn extension<R: Runner + 'static>(
+        &mut self,
+        name: impl Into<String>,
+        rule: R,
+    ) -> Result<(), Error> {
+        self.insert(name.into(), Handler::Erased(Arc::new(rule)), true)
+    }
+
+    fn insert(&mut self, name: String, handler: Handler, extension: bool) -> Result<(), Error> {
         validate_name(&name).map_err(|name| Error::InvalidRuleName { name })?;
         if self.contains(&name) {
             return Err(Error::DuplicateName { name });
         }
-        self.values.insert(name, Entry::Rule(handler));
+        self.values.insert(name, Entry::Rule { handler, extension });
         Ok(())
     }
 
@@ -77,14 +91,6 @@ impl Registry {
         self.values.get(name).or_else(|| self.shared?.get(name))
     }
 
-    // Extensions can inspect siblings even without a field-aware signature.
-    pub(crate) fn shared_rule(&self, name: &str) -> bool {
-        matches!(
-            self.shared.and_then(|rules| rules.get(name)),
-            Some(Entry::Rule(_))
-        )
-    }
-
     fn contains(&self, name: &str) -> bool {
         CONTROL_NAMES.contains(&name) || self.get(name).is_some()
     }
@@ -94,7 +100,9 @@ impl Registry {
         self.values
             .iter()
             .chain(self.shared.into_iter().flatten())
-            .filter_map(|(name, entry)| matches!(entry, Entry::Rule(_)).then_some(name.as_str()))
+            .filter_map(|(name, entry)| {
+                matches!(entry, Entry::Rule { .. }).then_some(name.as_str())
+            })
     }
 
     #[cfg(test)]

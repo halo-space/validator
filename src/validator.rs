@@ -101,7 +101,7 @@ impl Config {
     where
         R: Rule + Send + Sync + 'static,
     {
-        self.registry.rule(name, rule)?;
+        self.registry.extension(name, rule)?;
         Ok(self)
     }
 
@@ -331,7 +331,7 @@ impl Validator {
     where
         R: Rule + Send + Sync + 'static,
     {
-        self.config.registry.rule(name, rule)?;
+        self.config.registry.extension(name, rule)?;
         Ok(self)
     }
 

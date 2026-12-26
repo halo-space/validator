@@ -106,6 +106,13 @@ preflight or when a dynamic numeric kind first becomes known. Bound parameters
 cache signed and unsigned sets independently. Checks use binary search over
 sorted, deduplicated values. Errors retain the original text, order and duplicates.
 
+`oneofci` and `noneofci` compare small ASCII lists directly. For more than
+eight ASCII candidates, a first-item hit avoids indexing. The first lookup
+past that item scans the list and the next builds a shared hash set. Unicode
+comparisons cache whole-string lowercase mappings as needed. Bound parameters
+and errors share the original values. Mutating a clone through `insert`,
+`insert_list` or `insert_pairs` detaches its storage.
+
 Each `partial` or `except` call builds a flat prefix tree over its selectors.
 Nested validation carries the current node and the parent's selection state.
 Only branching nodes need a hash lookup. The original selector order determines
@@ -138,6 +145,9 @@ keyed `unique`. Rules that inspect whole objects, such as `omitempty` or
 object length checks, retain those objects. If a scope contains a field-aware
 rule or an extension that might inspect siblings, its declared children
 retain their full values. These decisions include rules reached via aliases.
+The compiler uses the rule signature and extension registration to decide
+sibling access. The built-in `regex` cache is local to the configuration
+and does not disable projection of sibling objects or arrays.
 The same asynchronous tree handles the result and `check_map` inputs.
 
 ### Collection checks

@@ -236,3 +236,26 @@ async fn projected_numbers_are_checked_before_rules_even_in_raw_json() {
         discarded.check_serde(&raw).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn config_extensions_in_alternatives_preserve_sibling_data() {
+    // With format disabled a user can give an extension the same name as a
+    // built-in. Projection must follow the actual binding, not the spelling.
+    let name = if cfg!(feature = "format") {
+        "inspect"
+    } else {
+        "regex"
+    };
+    let config = Config::new()
+        .rule(name, Observe)
+        .unwrap()
+        .alias("inspect_alias", format!("eq=false|{name}"))
+        .unwrap();
+    let v = Validator::with_schema(config.bind(schema(json!({
+        "rows":{"type":"array","fields":{"id":{"type":"int"}}},
+        "other":{"type":"boolean","rules":"inspect_alias"}
+    }))));
+    v.check_serde(&json!({"rows":[{"id":1,"extra":"visible"}],"other":true}))
+        .await
+        .unwrap();
+}

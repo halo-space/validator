@@ -53,6 +53,7 @@ struct Labels {
 async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     check_lookup_budgets().await;
     serde_budgets().await;
+    parameter_budgets().await;
     const N: usize = 1024;
     let v = Validator::new();
     ALLOC.store(0, Relaxed);
@@ -339,9 +340,76 @@ async fn serde_budgets() {
     // add no allocations or bytes to either projection.
     assert!(selected.0 < 3300, "{selected:?}");
     assert!(retained.0 < 10000, "{retained:?}");
+    #[cfg(feature = "format")]
+    let regex = {
+        let v = validator(json!({
+            "name":{"type":"string","rules":"slug"},
+            "rows":{"type":"array","fields":{"id":{"type":"uint","rules":"required"}}}
+        }))
+        .alias("slug", r#"regex(pattern="^[a-z]+$")"#)
+        .unwrap();
+        let before = counts(&v, &payload).await;
+        (v, before)
+    };
     for row in &mut payload.rows {
         row.text = "y".repeat(4096);
     }
     assert_eq!(counts(&simple, &payload).await, unused);
     assert_eq!(counts(&partial, &payload).await, selected);
+    #[cfg(feature = "format")]
+    {
+        let after = counts(&regex.0, &payload).await;
+        eprintln!("regex projection calls/bytes: {:?} -> {after:?}", regex.1);
+        assert_eq!(after, regex.1);
+    }
+}
+
+async fn parameter_budgets() {
+    let v = Validator::new();
+    let list = (0..1024)
+        .map(|i| format!("Code{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let one = v.compile::<String>(format!("oneofci({list})")).unwrap();
+    let none = v.compile::<String>(format!("noneofci({list})")).unwrap();
+    let exact = v.compile::<String>(format!("oneof({list})")).unwrap();
+    let last = String::from("code1023");
+    let other = String::from("unknown");
+    let reset = || {
+        ALLOC.store(0, Relaxed);
+        BYTES.store(0, Relaxed);
+    };
+    let counts = || (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+    reset();
+    one.check(&last).await.unwrap();
+    none.check(&other).await.unwrap();
+    let first = counts();
+    assert!(first.0 <= 2 && first.1 < 1024, "{first:?}");
+    // Reuse builds the two indexes once. Measure subsequent warm lookups.
+    one.check(&last).await.unwrap();
+    none.check(&other).await.unwrap();
+    reset();
+    one.check(&last).await.unwrap();
+    let hit = counts();
+    reset();
+    none.check(&other).await.unwrap();
+    let reject_list = counts();
+    reset();
+    let error = exact.check(&other).await.unwrap_err();
+    let failure = counts();
+    reset();
+    let snapshot = std::hint::black_box(error.fields().unwrap()[0].params().clone());
+    let cloned = counts();
+    reset();
+    one.check(&other).await.unwrap_err();
+    let miss = counts();
+    eprintln!(
+        "params calls/bytes: oneofci={hit:?} noneofci={reject_list:?} oneof/fail={failure:?} clone={cloned:?} oneofci/fail={miss:?}"
+    );
+    assert_eq!(snapshot.list("values").unwrap().len(), 1024);
+    assert_eq!(cloned, (0, 0));
+    assert_eq!(hit, (0, 0));
+    assert_eq!(reject_list, (0, 0));
+    assert!(failure.0 < 12 && failure.1 < 4096, "{failure:?}");
+    assert!(miss.0 < 12 && miss.1 < 4096, "{miss:?}");
 }

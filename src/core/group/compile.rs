@@ -14,7 +14,7 @@ struct Compiled {
     depth: usize,
 }
 
-type Inspect<'a> = dyn FnMut(&str, &Signature, &Params) -> Result<(), Error> + 'a;
+type Inspect<'a> = dyn FnMut(&str, &Signature, &Params, bool) -> Result<(), Error> + 'a;
 
 #[derive(Default)]
 struct Expansion<'a> {
@@ -87,7 +87,7 @@ impl Group {
         exprs: &[Expr],
         registry: &Registry,
         items: bool,
-        mut inspect: impl FnMut(&str, &Signature, &Params) -> Result<(), Error>,
+        mut inspect: impl FnMut(&str, &Signature, &Params, bool) -> Result<(), Error>,
     ) -> Result<Self, Error> {
         let mode = if items {
             Mode::FieldsAndItemsWithAliases
@@ -193,11 +193,16 @@ impl Group {
         }
 
         match registry.get(name) {
-            Some(Entry::Rule(handler)) => {
+            Some(Entry::Rule { handler, extension }) => {
                 let signature = handler.runner().signature();
                 let params = signature.bind(name, params)?;
                 if let Some(inspect) = &mut aliases.inspect {
-                    inspect(name, &signature, &params)?;
+                    inspect(
+                        name,
+                        &signature,
+                        &params,
+                        *extension || signature.requires_fields(),
+                    )?;
                 }
                 if signature.requires_fields() && !mode.fields() {
                     return Err(Error::MissingFieldContext {

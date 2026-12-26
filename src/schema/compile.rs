@@ -125,10 +125,10 @@ impl Node {
             &field.exprs,
             registry,
             item_fields.is_some(),
-            |name, signature, params| {
+            |name, signature, params, reads_siblings| {
                 // Inspect expanded aliases too. A rule observing a sibling
                 // may read its length or iterate all of its raw values.
-                if signature.requires_fields() || !registry.shared_rule(name) {
+                if reads_siblings {
                     *project_children = false;
                 }
                 // Array positions and length survive projection. Only keyed

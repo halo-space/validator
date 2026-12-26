@@ -57,17 +57,8 @@ fn contains(field: &Field<'_>, rule: &str) -> Result<Option<bool>, crate::Error>
 }
 
 fn contains_ignore_case(field: &Field<'_>) -> Option<bool> {
-    let mut candidates = field
-        .params()
-        .list("values")?
-        .iter()
-        .map(String::as_str)
-        .peekable();
-
-    candidates.peek()?;
-
-    let value = field.value().string()?.to_lowercase();
-    Some(candidates.any(|candidate| candidate.to_lowercase() == value))
+    let value = field.value().string()?;
+    field.params().contains_ignore_case("values", &value)
 }
 
 fn invalid(rule: &str, reason: impl Into<String>) -> crate::Error {

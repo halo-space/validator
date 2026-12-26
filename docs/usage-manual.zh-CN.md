@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.15" }
+halo = { package = "halo-validator", version = "=0.5.16" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -174,6 +174,8 @@ required,length(min=3,max=20)
 oneof("draft","published")
 required,email|url
 ```
+
+反复检查同一组选项时，可复用同一个 `Validator` 或 `compile` 返回的句柄。`oneofci` 和 `noneofci` 按需缓存小写候选值。错误中的 `params().list("values")` 会保留原始顺序、大小写和重复项。克隆 `Params` 后修改副本不会影响原错误或后续校验。
 
 ## 7. 错误处理
 

@@ -196,3 +196,105 @@ fields:
         }
     }
 }
+
+#[tokio::test]
+async fn insensitive_choices_keep_unicode_and_original_diagnostics() {
+    let v = Validator::new();
+    for expression in ["oneofci(K,x)", "oneofci(a,b,c,d,e,f,g,h,K)"] {
+        for _ in 0..3 {
+            v.value(&"k", expression).await.unwrap();
+        }
+    }
+    for count in [8, 9, 1024] {
+        let mut choices = ["Red", "RED", "K", "İ", "ΟΣ", "Straße", "Σ", "Red"]
+            .map(String::from)
+            .to_vec();
+        choices.extend((8..count).map(|i| format!("Code{i}")));
+        let args = choices.join(",");
+        let one = v.compile::<String>(format!("oneofci({args})")).unwrap();
+        let none = v.compile::<String>(format!("noneofci({args})")).unwrap();
+        for input in [
+            "Red", "RED", "red", "K", "k", "i", "i\u{307}", "ΟΣ", "ος", "οσ", "STRASSE", "straße",
+            "σ", "ς", "code8", "CoDe1023", "absent",
+        ] {
+            let needle = input.to_lowercase();
+            let expected = choices
+                .iter()
+                .any(|candidate| candidate.to_lowercase() == needle);
+            let input = input.to_owned();
+            let positive = one.check(&input).await;
+            let negative = none.check(&input).await;
+            assert_eq!(positive.is_ok(), expected, "{input} / {count}");
+            assert_eq!(negative.is_ok(), !expected, "{input} / {count}");
+            let error = if expected { negative } else { positive }.unwrap_err();
+            assert_eq!(
+                error.fields().unwrap()[0].params().list("values").unwrap(),
+                choices
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn snapshots_survive_eviction_drop_and_copy_on_write() {
+    let original = {
+        let v = Validator::from(Config::new().cache(1))
+            .alias("reserved", "noneofci(Root,ADMIN,Root)")
+            .unwrap();
+        let error = v.value(&"root", "reserved").await.unwrap_err();
+        v.value(&"ok", "required").await.unwrap();
+        error.into_fields().unwrap().remove(0)
+    };
+    let mut changed = original.params().clone();
+    assert_eq!(&changed, original.params());
+    assert_eq!(original.rule(), "reserved");
+    assert_eq!(original.reason(), "noneofci");
+    changed.insert_list("values", vec!["guest".into()]);
+    changed.insert("name", "first");
+    changed.insert_pairs("pairs", vec![("x".into(), "1".into())]);
+    let mut next = changed.clone();
+    next.insert("name", "second");
+    let mut pairs = changed.clone();
+    pairs.insert_pairs("pairs", vec![]);
+    assert_eq!(next.text("name"), Some("second"));
+    assert_eq!(changed.text("name"), Some("first"));
+    assert_eq!(changed.pairs("pairs").unwrap()[0].0, "x");
+    assert!(pairs.pairs("pairs").unwrap().is_empty());
+    assert_eq!(changed.list("values").unwrap(), ["guest"]);
+    assert_eq!(
+        original.params().list("values").unwrap(),
+        ["Root", "ADMIN", "Root"]
+    );
+    assert_eq!(original.params().iter().count(), 1);
+    assert_eq!(format!("{:?}", Params::new()), "Params { values: {} }");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_choices_keep_separate_bound_indexes() {
+    let v = std::sync::Arc::new(Validator::new());
+    let mut tasks = Vec::new();
+    for i in 0..16 {
+        let v = v.clone();
+        tasks.push(tokio::spawn(async move {
+            let input = if i % 2 == 0 { "First" } else { "LAST" };
+            let list = format!("oneofci(A,B,C,D,E,F,G,H,I,{input})");
+            let other = if i % 2 == 0 { "last" } else { "first" };
+            for _ in 0..16 {
+                v.value(&input, &list).await.unwrap();
+                let err = v.value(&other, &list).await.unwrap_err();
+                assert_eq!(
+                    err.fields().unwrap()[0]
+                        .params()
+                        .list("values")
+                        .unwrap()
+                        .last()
+                        .unwrap(),
+                    input
+                );
+            }
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+}

@@ -1,3 +1,6 @@
+mod lowercase;
+
+use lowercase::Lowercase;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -16,11 +19,12 @@ pub(crate) struct Limits {
 // case and share parsed data across cloned error parameters.
 enum Parsed {
     Limits(Limits),
-    Integers(Integers),
+    List(List),
 }
 
 #[derive(Default)]
-struct Integers {
+struct List {
+    lowercase: OnceLock<Lowercase>,
     signed: Candidates<i128>,
     unsigned: Candidates<u128>,
 }
@@ -39,6 +43,16 @@ impl Bound {
             value,
             parsed: OnceLock::new(),
         }
+    }
+
+    fn list_cache(&self) -> &List {
+        let parsed = self
+            .parsed
+            .get_or_init(|| Arc::new(Parsed::List(List::default())));
+        let Parsed::List(cache) = parsed.as_ref() else {
+            unreachable!("list parameter has a text cache")
+        };
+        cache
     }
 }
 
@@ -84,10 +98,22 @@ impl fmt::Display for Param {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+type Values = BTreeMap<String, Bound>;
+
 /// Parameters bound and validated against a rule [`crate::Signature`].
+/// Clones share storage until one copy is modified.
+#[derive(Clone, Default, Eq, PartialEq)]
 pub struct Params {
-    values: BTreeMap<String, Bound>,
+    // Rules without parameters need no allocation or reference count.
+    values: Option<Arc<Values>>,
+}
+
+impl fmt::Debug for Params {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Params")
+            .field("values", self.values())
+            .finish()
+    }
 }
 
 impl Params {
@@ -96,26 +122,35 @@ impl Params {
         Self::default()
     }
 
+    fn values(&self) -> &Values {
+        static EMPTY: Values = Values::new();
+        self.values.as_deref().unwrap_or(&EMPTY)
+    }
+
+    fn values_mut(&mut self) -> &mut Values {
+        Arc::make_mut(self.values.get_or_insert_with(Arc::default))
+    }
+
     /// Inserts one text parameter.
     pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) {
-        self.values
+        self.values_mut()
             .insert(name.into(), Bound::new(Param::Text(value.into())));
     }
 
     /// Inserts one list parameter.
     pub fn insert_list(&mut self, name: impl Into<String>, values: Vec<String>) {
-        self.values
+        self.values_mut()
             .insert(name.into(), Bound::new(Param::List(values)));
     }
 
     /// Inserts one name/value-pairs parameter.
     pub fn insert_pairs(&mut self, name: impl Into<String>, values: Vec<(String, String)>) {
-        self.values
+        self.values_mut()
             .insert(name.into(), Bound::new(Param::Pairs(values)));
     }
 
     pub(crate) fn limits(&self, name: &str) -> Option<&Limits> {
-        let bound = self.values.get(name)?;
+        let bound = self.values().get(name)?;
         let Param::Text(text) = &bound.value else {
             return None;
         };
@@ -144,18 +179,13 @@ impl Params {
     fn integers<T: FromStr + Ord + 'static>(
         &self,
         name: &str,
-        select: fn(&Integers) -> &Candidates<T>,
+        select: fn(&List) -> &Candidates<T>,
     ) -> Option<Result<&[T], &str>> {
-        let bound = self.values.get(name)?;
+        let bound = self.values().get(name)?;
         let Param::List(values) = &bound.value else {
             return None;
         };
-        let parsed = bound
-            .parsed
-            .get_or_init(|| Arc::new(Parsed::Integers(Integers::default())));
-        let Parsed::Integers(cache) = parsed.as_ref() else {
-            unreachable!("list parameter has a text cache")
-        };
+        let cache = bound.list_cache();
         // Validate in declaration order. Sorting the private copy leaves
         // the original order and spelling intact for error reporting.
         let result = select(cache).get_or_init(|| {
@@ -172,7 +202,7 @@ impl Params {
 
     /// Returns a text parameter by name.
     pub fn text(&self, name: &str) -> Option<&str> {
-        match self.values.get(name).map(|bound| &bound.value) {
+        match self.values().get(name).map(|bound| &bound.value) {
             Some(Param::Text(value)) => Some(value),
             Some(Param::List(_) | Param::Pairs(_)) | None => None,
         }
@@ -180,7 +210,7 @@ impl Params {
 
     /// Returns a list parameter by name.
     pub fn list(&self, name: &str) -> Option<&[String]> {
-        match self.values.get(name).map(|bound| &bound.value) {
+        match self.values().get(name).map(|bound| &bound.value) {
             Some(Param::List(values)) => Some(values),
             Some(Param::Text(_) | Param::Pairs(_)) | None => None,
         }
@@ -188,7 +218,7 @@ impl Params {
 
     /// Returns a pairs parameter by name.
     pub fn pairs(&self, name: &str) -> Option<&[(String, String)]> {
-        match self.values.get(name).map(|bound| &bound.value) {
+        match self.values().get(name).map(|bound| &bound.value) {
             Some(Param::Pairs(values)) => Some(values),
             Some(Param::Text(_) | Param::List(_)) | None => None,
         }
@@ -196,12 +226,12 @@ impl Params {
 
     /// Returns whether no parameters are bound.
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.values.is_none()
     }
 
     /// Iterates over bound parameters in name order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Param)> {
-        self.values
+        self.values()
             .iter()
             .map(|(name, value)| (name.as_str(), &value.value))
     }
