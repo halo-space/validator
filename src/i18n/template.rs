@@ -31,22 +31,38 @@ fn render_text(template: &str, context: &Context<'_>) -> String {
     while let Some(start) = remaining.find('{') {
         text.push_str(&remaining[..start]);
         let candidate = &remaining[start + 1..];
-        let Some(end) = candidate.find('}') else {
+        let Some((name, tail)) = candidate.split_once('}') else {
             text.push_str(&remaining[start..]);
             return text;
         };
-        let name = &candidate[..end];
         if let Some(value) = placeholder(context, name) {
             text.push_str(&value);
-            remaining = &candidate[end + 1..];
+        } else if let Some((index, value)) = nested(context, name) {
+            text.push_str(&remaining[start..start + 1 + index]);
+            text.push_str(&value);
         } else {
-            text.push('{');
-            remaining = candidate;
+            text.push_str(&remaining[start..start + 2 + name.len()]);
         }
+        remaining = tail;
     }
     text.push_str(remaining);
-
     text
+}
+
+// All inner openings share this closing brace. Only custom parameters
+// can contain '{', and the earliest matching opening takes priority.
+fn nested<'a>(context: &'a Context<'_>, name: &str) -> Option<(usize, Cow<'a, str>)> {
+    let last = name.rfind('{')?;
+    let index = context
+        .params()
+        .iter()
+        .filter_map(|(param, _)| {
+            let prefix = name.strip_suffix(param)?.strip_suffix('{')?;
+            Some(prefix.len())
+        })
+        .min()
+        .unwrap_or(last);
+    placeholder(context, &name[index + 1..]).map(|value| (index, value))
 }
 
 fn placeholder<'a>(context: &'a Context<'_>, name: &str) -> Option<Cow<'a, str>> {

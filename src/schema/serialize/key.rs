@@ -47,7 +47,7 @@ impl Serializer for Key {
     }
 
     fn serialize_f32(self, value: f32) -> Result<String> {
-        super::decimal(value)
+        super::decimal(value, &mut [0; super::DECIMAL]).map(str::to_owned)
     }
 
     fn serialize_f64(self, value: f64) -> Result<String> {

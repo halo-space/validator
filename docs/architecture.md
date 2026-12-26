@@ -170,9 +170,13 @@ least half the positions keeps the sequential scan, as do `except` and
 
 Map selection uses direct lookup for a single string, integer, boolean or
 character key in a standard `BTreeMap` or `HashMap`. For sparse multi-key
-requests, `BTreeMap` visits unique hits in key order. Multi-key `HashMap`
-requests and generic or custom display keys retain iteration order by scanning.
-Each candidate is checked against the exact JSON-escaped path.
+requests, `BTreeMap` visits unique hits in key order. When fewer than half
+the keys are requested, `HashMap` looks up candidates and uses the original
+iterator to recover their order. It compares borrowed key identities without
+formatting paths for unrelated entries. Up to eight hits use the candidate
+list directly. Larger sets use a temporary hash set. Dense requests and
+generic or custom display keys retain the regular scan. Each candidate is
+checked against the exact JSON-escaped path.
 
 Derived nested collections await elements in order. Schema validation walks
 the compiled fields in depth-first order. Each request reuses a path string

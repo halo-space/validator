@@ -695,3 +695,58 @@ async fn sparse_maps_keep_key_order_and_canonical_paths() {
         32
     );
 }
+
+#[tokio::test]
+async fn sparse_hashes_follow_iteration_order_even_with_escaped_and_repeated_paths() {
+    use std::collections::HashMap;
+    #[derive(Validate)]
+    struct Input {
+        #[validate(dive(keys(required), values(required)))]
+        items: HashMap<String, String>,
+    }
+    let data = Input {
+        items: (0..128)
+            .map(|i| (format!("项目.\"\\]\n{i}"), String::new()))
+            .collect(),
+    };
+    let paths: Vec<_> = data
+        .items
+        .keys()
+        .map(|k| format!("items[{}]", serde_json::to_string(k).unwrap()))
+        .collect();
+    for count in [2, 8, 9, 24, 64] {
+        let expected = paths
+            .iter()
+            .step_by(2)
+            .take(count)
+            .map(|p| format!("Input.{p}"))
+            .collect::<Vec<_>>();
+        let mut selected = paths
+            .iter()
+            .step_by(2)
+            .take(count)
+            .rev()
+            .collect::<Vec<_>>();
+        selected.push(selected[0]);
+        for fast in [false, true] {
+            let v = Validator::from(Config::new().fail_fast(fast));
+            let result = v.partial(&data, &selected).await.unwrap_err();
+            assert_eq!(
+                namespaces(result),
+                &expected[..if fast { 1 } else { count }]
+            );
+        }
+        let v = Validator::new();
+        let mut skipped = vec!["items"];
+        skipped.extend(selected.iter().map(|s| s.as_str()));
+        v.except(&data, skipped).await.unwrap();
+        let missing = r#"items["missing"]"#;
+        let requested = selected
+            .iter()
+            .map(|s| s.as_str())
+            .chain([missing, r#"items["absent"]"#]);
+        assert!(
+            matches!(v.partial(&data, requested).await, Err(Error::UnknownField{field}) if field == missing)
+        );
+    }
+}

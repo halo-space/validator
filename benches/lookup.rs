@@ -1,12 +1,22 @@
 //! Lookup costs for skipped map paths, typed integer sets and wide schema rows.
 use halo::validator::prelude::*;
 use serde_json::json;
-use std::{collections::BTreeMap, hint::black_box, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hint::black_box,
+    time::Instant,
+};
 
 #[derive(Validate)]
 struct Data {
     #[validate(dive(keys(required), values(required)))]
     entries: BTreeMap<String, String>,
+}
+
+#[derive(Validate)]
+struct Hashed {
+    #[validate(dive(keys(required), values(min = 1)))]
+    entries: HashMap<String, u64>,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -27,6 +37,31 @@ async fn main() {
         }};
     }
     let v = Validator::new();
+    let batch = Hashed {
+        entries: (0..100_000).map(|i| (format!("k{i}"), 1)).collect(),
+    };
+    // Fix iteration ranks so randomized hashing doesn't move the early exit.
+    let paths = [1, 2].map(|i| {
+        let key = batch
+            .entries
+            .keys()
+            .nth(i * batch.entries.len() / 3)
+            .unwrap();
+        format!(r#"entries["{key}"]"#)
+    });
+    measure!(
+        "hash/2/100000",
+        128,
+        v.partial(&batch, black_box(&paths)).await.unwrap()
+    );
+    for count in [8, 9, 64] {
+        let paths: Vec<_> = (0..count).map(|i| format!(r#"entries["k{i}"]"#)).collect();
+        measure!(
+            format!("hash/{count}/100000"),
+            16,
+            v.partial(&batch, black_box(&paths)).await.unwrap()
+        );
+    }
     for n in [256, 2048] {
         let data = Data {
             entries: (0..n).map(|i| (format!("k{i:04}"), "x".into())).collect(),

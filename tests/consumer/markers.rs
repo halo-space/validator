@@ -104,6 +104,8 @@ async fn json_f32_keys_match_wire_names_and_detect_duplicates() {
         1e13,
         -0.0,
         DECIMAL_TIE,
+        f32::from_bits(1),
+        f32::MIN,
         f32::MIN_POSITIVE,
         f32::MAX,
     ] {
@@ -145,7 +147,16 @@ async fn json_equal_decimals_match_across_float_widths() {
 
     // The workspace enables arbitrary_precision. Run these pairs in the
     // isolated default consumer too, where JSON parsing differs by one ULP.
-    for left in [3e23_f32, -1.0123221e-27, -1.2762222e30, DECIMAL_TIE, -0.0] {
+    for left in [
+        3e23_f32,
+        -1.0123221e-27,
+        -1.2762222e30,
+        DECIMAL_TIE,
+        -0.0,
+        f32::from_bits(1),
+        f32::MIN,
+        f32::MAX,
+    ] {
         let decimal = serde_json::to_string(&left).unwrap();
         let right = decimal.parse::<f64>().unwrap();
         let pair = Pair { left, right };

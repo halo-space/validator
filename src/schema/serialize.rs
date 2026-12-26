@@ -90,13 +90,20 @@ fn next(depth: usize) -> Result<usize> {
     Ok(depth + 1)
 }
 
-fn decimal(value: f32) -> Result<String> {
+// A finite f32 needs at most nine significant digits. Leave room for
+// the sign, decimal point, leading zeros and exponent in the JSON form.
+const DECIMAL: usize = 32;
+
+fn decimal(value: f32, buffer: &mut [u8; DECIMAL]) -> Result<&str> {
     if !value.is_finite() {
         return Err(Error::custom("non-finite f32"));
     }
     // Display can round decimal ties differently. Preserve the JSON encoder's
     // original f32 spelling, including its exponent thresholds for map keys.
-    serde_json::to_string(&value)
+    let mut rest = &mut buffer[..];
+    serde_json::to_writer(&mut rest, &value)?;
+    let len = DECIMAL - rest.len();
+    std::str::from_utf8(&buffer[..len]).map_err(Error::custom)
 }
 
 impl<'a> Output<'a> {
@@ -165,9 +172,12 @@ impl<'a> Serializer for Output<'a> {
         }
         // Use the same correctly rounded conversion as f64 rule parameters.
         // The default JSON number parser can round the same decimal differently.
-        let number = decimal(value)?.parse::<f64>().map_err(Error::custom)?;
+        let number = decimal(value, &mut [0; DECIMAL])?
+            .parse::<f64>()
+            .map_err(Error::custom)?;
         Json.serialize_f64(number)
     }
+    #[inline]
     fn serialize_f64(self, value: f64) -> Result<Value> {
         if !value.is_finite() {
             return Err(Error::custom("non-finite f64"));

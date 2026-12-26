@@ -1,10 +1,35 @@
 //! Repeated checks of bound text rules. Times are nanoseconds per check.
+use halo::validator::i18n;
 use halo::validator::prelude::*;
 use std::{hint::black_box, time::Instant};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let v = Validator::from(Config::new().cache(1024));
+    let errors = v
+        .value(&"", "required")
+        .await
+        .unwrap_err()
+        .into_fields()
+        .unwrap();
+    for (label, text) in [
+        ("normal", "{field} failed {rule} ({kind})".to_owned()),
+        ("literal", "a".repeat(32768) + "{rule}"),
+        ("braces", "{".repeat(32768) + "{rule}"),
+    ] {
+        let catalog = i18n::new().use_locale(i18n::Locale::new("test").rule("required", text));
+        let translator = catalog.locale("test");
+        let rounds = if cfg!(debug_assertions) { 1 } else { 4096 };
+        black_box(translator.render(&errors));
+        let start = Instant::now();
+        for _ in 0..rounds {
+            black_box(translator.render(&errors));
+        }
+        println!(
+            "template/{label} {:.1}",
+            start.elapsed().as_nanos() as f64 / f64::from(rounds)
+        );
+    }
     #[cfg(feature = "format")]
     for n in [1, 256, 257] {
         let rules = (0..n).map(|i| format!(r#"regex(pattern="^(ok|option{i})$")"#));

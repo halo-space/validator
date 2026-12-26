@@ -32,6 +32,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn outer_custom_parameter_takes_priority_over_nested_placeholders() {
+        use crate::{FieldError, Kind, Namespace, Params};
+
+        let mut params = Params::new();
+        params.insert("名{rule", "inner");
+        params.insert("外{名{rule", "{field}");
+        let error = FieldError::new(
+            Namespace::new("Item.id"),
+            "id".into(),
+            Kind::String,
+            "check".into(),
+            None,
+            params,
+        );
+        let locale = Locale::new("test").rule("check", "{外{名{rule} {{名{rule} {{rule}");
+        let messages = new().use_locale(locale).locale("test").render(&[error]);
+        assert_eq!(messages[0].text, "{field} {inner {check");
+    }
+
+    #[test]
     fn built_in_locales_cover_default_rules_aliases_and_internal_errors() {
         let registry = Registry::new().expect("default rules and aliases must load");
 

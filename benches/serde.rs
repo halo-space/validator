@@ -37,6 +37,30 @@ fn validator(fields: serde_json::Value) -> Validator {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    #[derive(Serialize)]
+    struct Floats<T> {
+        x: Vec<T>,
+    }
+    let array = validator(json!({"x":{"type":"array","rules":"min=1"}}));
+    measure(
+        "array/f32",
+        &Floats {
+            x: vec![1.25_f32; 100_000],
+        },
+        &array,
+        16,
+    )
+    .await;
+    measure(
+        "array/f64",
+        &Floats {
+            x: vec![1.25_f64; 100_000],
+        },
+        &array,
+        16,
+    )
+    .await;
+
     let simple = validator(json!({"name":{"type":"string","rules":"required"}}));
     let mut map = json!({"name":"halo"});
     measure("map/small", &map, &simple, 65536).await;

@@ -1,15 +1,26 @@
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, HashMap, btree_map, hash_map};
+use std::collections::{BTreeMap, HashMap, HashSet, btree_map, hash_map};
 use std::hash::{BuildHasher, Hash};
+use std::ptr;
 
-use super::{Children, Selection, Selector, segments};
+use super::{Children, Fields, Selection, Selector, segments};
+
+const SMALL: usize = 8;
 
 pub struct Keys<'a>(Request<'a>);
 
 enum Request<'a> {
     All,
     One(&'a str),
-    Many(&'a super::Fields<'a>, usize, usize),
+    Many(&'a Fields<'a>, usize, usize),
+}
+
+impl Fields<'_> {
+    fn labels(&self, parent: usize) -> impl Iterator<Item = &str> {
+        let start = self.keys.partition_point(|&(node, _)| node < parent);
+        let end = self.keys.partition_point(|&(node, _)| node <= parent);
+        self.keys[start..end].iter().map(|&(_, label)| label)
+    }
 }
 
 impl<'a> Selection<'a> {
@@ -32,8 +43,9 @@ impl<'a> Selection<'a> {
 
 impl<'a> Selector<'a> {
     pub fn keys(self) -> Keys<'a> {
-        // A shared declaration pass may need to resolve other pending keys.
-        if self.batch.len() <= 1
+        // Small pending batches can verify each key directly. Larger batches
+        // use the shared declaration pass to amortize prefix lookups.
+        if self.batch.len() <= SMALL
             && let Some(label) = segments(self.path).next()
         {
             return Keys(Request::One(label));
@@ -135,13 +147,7 @@ impl<'a, K: Key + Ord, V> Select<btree_map::Iter<'a, K, V>> for Map<'a, BTreeMap
         match keys.0 {
             Request::One(label) => Entries::One(lookup(label)),
             Request::Many(fields, parent, count) if count < self.0.len().div_ceil(2) => {
-                let labels = &fields.keys;
-                let start = labels.partition_point(|&(node, _)| node < parent);
-                let end = labels.partition_point(|&(node, _)| node <= parent);
-                let mut items: Vec<_> = labels[start..end]
-                    .iter()
-                    .filter_map(|&(_, label)| lookup(label))
-                    .collect();
+                let mut items: Vec<_> = fields.labels(parent).filter_map(lookup).collect();
                 // Preserve BTreeMap error order, including numeric keys.
                 items.sort_unstable_by(|a, b| a.0.cmp(b.0));
                 items.dedup_by(|a, b| a.0 == b.0);
@@ -160,10 +166,50 @@ impl<'a, K: Key + Eq + Hash, V, S: BuildHasher> Select<hash_map::Iter<'a, K, V>>
         keys: Keys<'_>,
         all: hash_map::Iter<'a, K, V>,
     ) -> Entries<hash_map::Iter<'a, K, V>> {
-        // Multiple hits must retain this particular map's iteration order.
+        let lookup = |label| find(label, |q| self.0.get_key_value(q));
         match keys.0 {
-            Request::One(label) => Entries::One(find(label, |q| self.0.get_key_value(q))),
+            Request::One(label) => Entries::One(lookup(label)),
+            Request::Many(fields, parent, count) if count < self.0.len().div_ceil(2) => {
+                let mut hits: Vec<_> = fields.labels(parent).filter_map(lookup).collect();
+                order(&mut hits, all);
+                Entries::Many(hits.into_iter())
+            }
             _ => Entries::All(all),
+        }
+    }
+}
+
+// get_key_value and iter lend the same stored keys. Use identity for
+// membership only: error order always comes from the map's own iterator.
+fn order<'a, K, V>(hits: &mut Vec<(&'a K, &'a V)>, all: hash_map::Iter<'a, K, V>) {
+    if hits.len() <= SMALL {
+        // Noncanonical selectors can decode to the same key. Visit it once
+        // and let the normal rendered-path check decide which spelling matches.
+        hits.sort_unstable_by_key(|&(key, _)| ptr::from_ref(key));
+        hits.dedup_by(|a, b| ptr::eq(a.0, b.0));
+        if hits.len() < 2 {
+            return;
+        }
+        let mut next = 0;
+        for (key, _) in all {
+            if let Some(i) = hits[next..].iter().position(|&(k, _)| ptr::eq(k, key)) {
+                hits.swap(next, next + i);
+                next += 1;
+                // The last remaining hit is necessarily last in map order.
+                if next + 1 == hits.len() {
+                    break;
+                }
+            }
+        }
+    } else {
+        let mut pending: HashSet<_> = hits.drain(..).map(|(key, _)| ptr::from_ref(key)).collect();
+        for (key, value) in all {
+            if pending.remove(&ptr::from_ref(key)) {
+                hits.push((key, value));
+                if pending.is_empty() {
+                    break;
+                }
+            }
         }
     }
 }
@@ -186,6 +232,24 @@ mod tests {
                 .map(|(&k, _)| k)
                 .eq([2, 99])
         );
+        assert!(
+            Map(&hash)
+                .select(ctx.keys("m"), hash.iter())
+                .map(|(k, _)| k)
+                .eq(hash.keys().filter(|&&k| k == 2 || k == 99))
+        );
+        for count in [2, 8, 9, 24] {
+            let mut paths: Vec<_> = (0..count).map(|k| format!(r#"m["{k}"]"#)).collect();
+            paths.push(r#"m["01"]"#.into());
+            let fields = Fields::new(paths.iter().map(String::as_str)).with_keys();
+            let ctx = Context::partial(&fields);
+            assert!(
+                Map(&hash)
+                    .select(ctx.keys("m"), hash.iter())
+                    .map(|(k, _)| k)
+                    .eq(hash.keys().filter(|&&k| k < count))
+            );
+        }
         let single = Fields::new([r#"m["3"]"#]);
         let ctx = Context::partial(&single);
         assert!(

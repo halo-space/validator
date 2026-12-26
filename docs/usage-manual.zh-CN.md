@@ -170,6 +170,7 @@ validator.filter(&user, |namespace| namespace.as_str().starts_with("profile")).a
 
 Map 键要写成 JSON 字符串。例如 `validator.partial(&batch, [r#"items["a.b"]"#]).await?` 只检查键名为 `a.b` 的项。
 数字键也要加引号，例如 `items["2"]`。同一个键重复指定只检查一次。多键校验遵循原 Map 的迭代顺序，`BTreeMap` 按键排序，`HashMap` 不保证固定顺序。
+从 `0.5.25` 起，`partial` 从标准 `HashMap` 选取少量字符串、整数、布尔值或字符键时，只为候选项生成路径。多键命中时仍需遍历以保留错误顺序，`fail_fast` 也按这个顺序返回首个错误。
 
 ## 6. 单值校验
 
@@ -295,6 +296,8 @@ Schema 的 `gt`、`gte`、`lt` 和 `lte` 需要比较值，例如 `gt=0`。即�
 从 `0.5.23` 起，`check_serde` 按 `serde_json` 输出的原始 `f32` 十进制形式处理字段值和 Map 键。例如 `1e-6_f32` 与字符串键 `"0.000001"` 同时出现时会报告重复键。`check_map` 遇到超范围的根数字或对象数组中的超范围数字时会返回 `Error::InvalidData`。同一位置的普通数字仍会触发 `type` 校验错误。
 
 从 `0.5.24` 起，`check_serde` 对 `f32` 字段的十进制文本按 `f64` 精度解析。例如两个字段分别为 `3e23_f32` 和 `3e23_f64`，序列化文本相同，`eq_field` 能通过。比较仍然精确，`check_map` 使用传入的 JSON 中已有的数值。
+
+从 `0.5.25` 起，`check_serde` 使用栈缓冲区转换 `f32` 数值，避免为数组的每个元素分配临时十进制字符串。Map 键仍会保留字符串。
 
 Schema 的 JSON 配置禁止重复键。避免同时声明 `a.b` 和对象 `a` 的子字段 `b`，两者会生成相同的错误路径。
 

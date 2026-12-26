@@ -311,6 +311,32 @@ async fn serde_budgets() {
     let validator = |fields| {
         Validator::with_schema(Schema::from_json(json!({"fields":fields}).to_string()).unwrap())
     };
+    #[derive(serde::Serialize)]
+    struct Floats<T> {
+        x: Vec<T>,
+    }
+    let array = validator(json!({"x":{"type":"array","rules":"min=1"}}));
+    let narrow = counts(
+        &array,
+        &Floats {
+            x: vec![1.25_f32; 4096],
+        },
+    )
+    .await;
+    let wide = counts(
+        &array,
+        &Floats {
+            x: vec![1.25_f64; 4096],
+        },
+    )
+    .await;
+    // Compare against the same JSON representation, including any storage
+    // required by serde_json's arbitrary_precision feature.
+    assert!(
+        narrow.0 <= wide.0 + 4 && narrow.1 <= wide.1 + 512,
+        "f32={narrow:?} f64={wide:?}"
+    );
+
     let simple = validator(json!({"name":{"type":"string","rules":"required"}}));
     let mut map = json!({"name":"halo"});
     for i in 0..4096 {

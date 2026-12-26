@@ -539,3 +539,20 @@ async fn i18n_renders_cross_field_messages() {
     assert_eq!(zh[0].text, "confirm_password必须等于password");
     assert_eq!(en[0].text, "confirm_password must be equal to password");
 }
+
+#[tokio::test]
+async fn nested_and_unmatched_braces_preserve_literals() {
+    use halo::validator::i18n;
+    let errors = fields(Validator::new().value(&"", "required").await.unwrap_err());
+    let prefix = "{".repeat(32 * 1024);
+    let text =
+        format!("{prefix}{{rule}}") + " 测试 {{rule}} {bad{field}} {unknown} }{rule}{rule} {{";
+    let locale = i18n::Locale::new("en")
+        .rule("required", text)
+        .field("$value", "Name");
+    let result = i18n::new().use_locale(locale).locale("en").render(&errors);
+    assert_eq!(
+        result[0].text,
+        prefix + "required 测试 {required} {badName} {unknown} }requiredrequired {{"
+    );
+}
