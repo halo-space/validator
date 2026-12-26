@@ -97,13 +97,18 @@ empty so a later request can retry.
 
 Derive prepares each rule before execution. A direct `dive` reuses the
 prepared rules across all items, so two rules on 1,024 strings make two
-spec lookups. Each generated rule initializes its literal name and parameters
+spec lookups. For each selected dynamic item, all direct rules at that level
+undergo preflight with the concrete kind before any rule can short-circuit.
+Map keys and values have separate preflights. Nested collections follow the
+same process as their items are visited.
+
+Each generated rule initializes its literal name and parameters
 once. Binding and parameter checks still use the current validator and
 instance. Validators with different configurations can validate the same type.
 
-Integer `oneof` and `noneof` parse candidates in declaration order at
-preflight or when a dynamic numeric kind first becomes known. Bound parameters
-cache signed and unsigned sets independently. Checks use binary search over
+For integers, `oneof`, `noneof`, `oneofci` and `noneofci` parse candidates in
+declaration order during preflight or when a dynamic numeric kind first
+becomes known. Bound parameters cache signed and unsigned sets independently. Checks use binary search over
 sorted, deduplicated values. Errors retain the original text, order and duplicates.
 
 `oneofci` and `noneofci` compare small ASCII lists directly. For more than

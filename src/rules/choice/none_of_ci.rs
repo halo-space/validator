@@ -8,7 +8,11 @@ impl Rule for NoneOfCi {
         Signature::list("values")
     }
 
+    fn validate_params(&self, field: &Field<'_>) -> Result<(), crate::Error> {
+        super::validate(field, "noneofci")
+    }
+
     async fn check(&self, field: &Field<'_>) -> Result<bool, crate::Error> {
-        Ok(super::contains_ignore_case(field).is_some_and(|contains| !contains))
+        Ok(super::contains_ignore_case(field, "noneofci")?.is_some_and(|contains| !contains))
     }
 }

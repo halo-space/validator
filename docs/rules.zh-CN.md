@@ -48,6 +48,8 @@
 | `contains*`, `excludes*`, `startswith`, `endswith`, `startsnotwith`, `endsnotwith` | 必填 `value` | 字符串 |
 | `regex` | 必填 `pattern` | 字符串 |
 
+对整数，`oneofci` 和 `noneofci` 与 `oneof` 和 `noneof` 使用相同的精确比较。预检会按照输入的有符号或无符号类型检查所有候选值，即使首项命中也会拒绝非法候选。只有字符串会进行大小写转换。
+
 等价的表达式写法包括：
 
 ```text

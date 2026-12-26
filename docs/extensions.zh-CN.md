@@ -165,8 +165,10 @@ struct Pair {
 }
 ```
 
-默认目标参数名是 `compare`；如果规则使用其他参数名，可以写
-`param = "other"`。
+默认目标参数名是 `compare`。规则声明 `Signature::field("other")` 时，使用
+`#[validate(field(name = "same", param = "other", target = "left"))]`。
+`target` 可以直接引用未添加校验注解的字段，也可以写成 `profile.email` 等嵌套路径。
+derive 在编译时检查目标路径。
 
 Rule 统一通过异步 `check` 执行，并使用 `Validator::value(...)` 进入单值
 校验。所有校验路径都采用默认异步执行模型。

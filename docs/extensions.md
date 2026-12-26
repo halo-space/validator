@@ -192,8 +192,10 @@ struct Pair {
 }
 ```
 
-The target parameter defaults to `compare`; use `param = "other"` when the
-custom rule declares a different field parameter name.
+The target parameter defaults to `compare`. For `Signature::field("other")`,
+use `#[validate(field(name = "same", param = "other", target = "left"))]`.
+The derive macro checks the target path at compile time. It can reference
+an unannotated field or a nested path such as `profile.email`.
 
 Rules use the asynchronous `check` entry point and run through
 `Validator::value(...)`. The asynchronous execution model is the default for

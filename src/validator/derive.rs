@@ -10,7 +10,6 @@ use super::{Validator, cache::SpecKey};
 #[doc(hidden)]
 pub struct Plan {
     group: Arc<Cached<SpecKey, Group>>,
-    dynamic: bool,
 }
 
 impl Validator {
@@ -34,10 +33,7 @@ impl Validator {
     {
         let group = self.compile_spec(spec, false)?;
         group.validate_spec(target, value, context, access)?;
-        Ok(Plan {
-            group,
-            dynamic: false,
-        })
+        Ok(Plan { group })
     }
 
     #[doc(hidden)]
@@ -54,10 +50,27 @@ impl Validator {
     {
         let group = self.compile_spec(spec, false)?;
         group.validate_type_spec::<V, A>(target, context, access)?;
-        Ok(Plan {
-            group,
-            dynamic: V::declared_kind().is_none(),
-        })
+        Ok(Plan { group })
+    }
+
+    // Static element kinds were checked outside the loop. For dynamic
+    // elements validate all parameters before any rule can stop the item.
+    #[doc(hidden)]
+    #[inline]
+    pub fn __prepare_item<V: Value, A: Access>(
+        &self,
+        target: FieldTarget<'_>,
+        value: &V,
+        plans: &[&Plan],
+        context: &Context<'_>,
+        access: &A,
+    ) -> Result<(), Error> {
+        if V::declared_kind().is_none() {
+            for plan in plans {
+                plan.group.validate_spec(target, value, context, access)?;
+            }
+        }
+        Ok(())
     }
 
     #[doc(hidden)]
@@ -74,9 +87,6 @@ impl Validator {
         V: Value,
         A: Access,
     {
-        if plan.dynamic {
-            plan.group.validate_spec(target, value, context, access)?;
-        }
         plan.group
             .execute_spec(errors, target, value, context, access)
             .await
@@ -98,10 +108,7 @@ impl Validator {
     {
         let group = self.compile_spec(spec, true)?;
         group.validate_spec_with_items(target, items, context, access, items)?;
-        Ok(Plan {
-            group,
-            dynamic: false,
-        })
+        Ok(Plan { group })
     }
 
     #[doc(hidden)]

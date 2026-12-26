@@ -298,3 +298,77 @@ async fn concurrent_choices_keep_separate_bound_indexes() {
         task.await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn insensitive_integer_choices_use_exact_signed_and_unsigned_candidates() {
+    #[derive(Validate)]
+    struct Codes {
+        #[validate(oneofci(-2, 3))]
+        signed: i32,
+        #[validate(noneofci(1, 2))]
+        unsigned: u64,
+    }
+    let v = Validator::new();
+    v.validate(&Codes {
+        signed: -2,
+        unsigned: 3,
+    })
+    .await
+    .unwrap();
+    let errors = v
+        .validate(&Codes {
+            signed: 0,
+            unsigned: 2,
+        })
+        .await
+        .unwrap_err();
+    let fields = errors.fields().unwrap();
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].code(), "oneofci");
+    assert_eq!(fields[1].code(), "noneofci");
+    assert_eq!(fields[0].params().list("values").unwrap(), ["-2", "3"]);
+    v.value(&i128::MIN, format!("oneofci({})", i128::MIN))
+        .await
+        .unwrap();
+    let plan = v
+        .compile::<u128>(format!("noneofci({})", u128::MAX))
+        .unwrap();
+    plan.check(&(u128::MAX - 1)).await.unwrap();
+    assert!(plan.check(&u128::MAX).await.unwrap_err().is_failed());
+    let schema = Schema::from_json(
+        r#"{"fields":{
+        "a":{"type":"int","rules":[{"oneofci":[-2,3]}]},
+        "b":{"type":"uint","rules":"noneofci(1,2)"}
+    }}"#,
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    let ok = json!({"a":-2,"b":3});
+    v.check_map(&ok).await.unwrap();
+    v.check_serde(&ok).await.unwrap();
+}
+
+#[tokio::test]
+async fn insensitive_choices_preflight_integer_candidates_before_skips() {
+    let v = Validator::new();
+    for rule in ["oneofci", "noneofci"] {
+        let expr = format!("{rule}(1,nope)");
+        assert_eq!(v.value(&"1", &expr).await.is_ok(), rule == "oneofci");
+        assert!(matches!(
+            v.compile::<i32>(&expr),
+            Err(Error::InvalidRuleExpression { expression, .. }) if expression == rule
+        ));
+        assert!(matches!(
+            v.value(&None::<u32>, format!("omitempty,{expr}")).await,
+            Err(Error::InvalidRuleExpression { .. })
+        ));
+        let schema = Schema::from_json(
+            json!({"fields":{"code":{"type":"uint","rules":format!("{rule}(1,-1)")}}}).to_string(),
+        )
+        .unwrap();
+        assert!(matches!(
+            Validator::with_schema(schema).prepare(),
+            Err(Error::InvalidRuleExpression { .. })
+        ));
+    }
+}

@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::format_ident;
 use syn::Type;
 
-use super::model::{DiveAttr, GeneratedChecks, ParamAttr, RuleAttr};
+use super::model::{DiveAttr, GeneratedChecks, ParamAttr, RuleAttr, Targets};
 use super::types::{collection_item, collection_kind, is_option, map_key, map_value};
 
 pub(super) struct Target<'a> {
@@ -30,6 +30,7 @@ pub(super) fn build_checks(
     let is_option = is_option(value_type);
     let is_nested_option = has_nested && is_option;
     let mut checks = GeneratedChecks::default();
+    let mut item_specs = Vec::new();
 
     for rule in rules {
         match rule {
@@ -51,14 +52,31 @@ pub(super) fn build_checks(
             | RuleAttr::FieldRule { ref name, .. }
             | RuleAttr::Alias(ref name) => {
                 let inserts = match &rule {
-                    RuleAttr::Rule { params, .. } | RuleAttr::FieldRule { params, .. } => {
-                        build_params(params)
-                    }
+                    RuleAttr::Rule { params, .. } => build_params(params),
+                    RuleAttr::FieldRule { targets, .. } => match targets {
+                        Targets::Path { parameter, target } => vec![quote! {
+                            params.named(#parameter, #target);
+                        }],
+                        Targets::Fields(fields) => vec![quote! {
+                            params.named_list("fields", ::std::vec![#(#fields.to_owned()),*]);
+                        }],
+                        Targets::Conditions(pairs) => pairs
+                            .iter()
+                            .map(|(field, value)| {
+                                quote! {
+                                    params.named(#field, #value);
+                                }
+                            })
+                            .collect(),
+                    },
                     _ => Vec::new(),
                 };
                 let spec = next_ident("spec", spec_index);
                 let validate =
                     build_preflight(value_type, type_only, &preflight_target, &value, &spec);
+                if type_only {
+                    item_specs.push(spec.clone());
+                }
                 let raw = literal_spec(crate_path, name, quote!(#(#inserts)*));
                 checks.preflight.push(quote! {
                     let #spec = #raw;
@@ -312,6 +330,16 @@ pub(super) fn build_checks(
         }
     }
 
+    // Only the direct rules of this collection level belong to this item.
+    // Nested dives prepare their own selected items as they are visited.
+    if !item_specs.is_empty() {
+        checks.execute.insert(
+            0,
+            quote! {
+                validator.__prepare_item(#target, #value, &[#(&#item_specs),*], context, self)?;
+            },
+        );
+    }
     Ok(checks)
 }
 
@@ -398,9 +426,6 @@ fn build_params(params: &[ParamAttr]) -> Vec<proc_macro2::TokenStream> {
             },
             ParamAttr::Named(name, value) => quote! {
                 params.named(#name, #value);
-            },
-            ParamAttr::List(name, values) => quote! {
-                params.named_list(#name, vec![#(#values.to_owned()),*]);
             },
         })
         .collect()

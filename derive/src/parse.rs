@@ -5,7 +5,7 @@ use syn::{Expr, ExprLit, ExprUnary, Lit, LitStr, Token, UnOp, bracketed, parenth
 
 use super::access::parse_field_path;
 use super::ident::canonical;
-use super::model::{DiveAttr, ItemPath, ParamAttr, RuleAttr};
+use super::model::{DiveAttr, ItemPath, ParamAttr, RuleAttr, Targets};
 
 const CONDITIONAL_PAIR_RULES: &[&str] = &[
     "required_if",
@@ -81,7 +81,10 @@ fn attribute_meta(meta: ParseNestedMeta<'_>, attributes: &mut Vec<RuleAttr>) -> 
         let target: LitStr = value.parse()?;
         attributes.push(RuleAttr::FieldRule {
             name,
-            params: vec![ParamAttr::Named("compare".to_owned(), target.value())],
+            targets: Targets::Path {
+                parameter: "compare".into(),
+                target: target.value(),
+            },
         });
         return Ok(());
     }
@@ -90,7 +93,7 @@ fn attribute_meta(meta: ParseNestedMeta<'_>, attributes: &mut Vec<RuleAttr>) -> 
         if meta.path.is_ident(*name) {
             attributes.push(RuleAttr::FieldRule {
                 name: (*name).to_owned(),
-                params: conditional_pairs(meta, name)?,
+                targets: Targets::Conditions(conditional_pairs(meta, name)?),
             });
             return Ok(());
         }
@@ -100,10 +103,7 @@ fn attribute_meta(meta: ParseNestedMeta<'_>, attributes: &mut Vec<RuleAttr>) -> 
         if meta.path.is_ident(*name) {
             attributes.push(RuleAttr::FieldRule {
                 name: (*name).to_owned(),
-                params: vec![ParamAttr::List(
-                    "fields".to_owned(),
-                    field_list(meta, name)?,
-                )],
+                targets: Targets::Fields(field_list(meta, name)?),
             });
             return Ok(());
         }
@@ -190,7 +190,7 @@ fn field_rule(meta: ParseNestedMeta<'_>) -> syn::Result<RuleAttr> {
 
     Ok(RuleAttr::FieldRule {
         name,
-        params: vec![ParamAttr::Named(parameter, target)],
+        targets: Targets::Path { parameter, target },
     })
 }
 
@@ -286,7 +286,7 @@ fn dive_section(meta: ParseNestedMeta<'_>) -> syn::Result<Vec<RuleAttr>> {
     Ok(rules)
 }
 
-fn conditional_pairs(meta: ParseNestedMeta<'_>, rule: &str) -> syn::Result<Vec<ParamAttr>> {
+fn conditional_pairs(meta: ParseNestedMeta<'_>, rule: &str) -> syn::Result<Vec<(String, String)>> {
     let mut params = Vec::new();
     let mut seen = BTreeSet::new();
 
@@ -299,7 +299,7 @@ fn conditional_pairs(meta: ParseNestedMeta<'_>, rule: &str) -> syn::Result<Vec<P
             return Err(nested.error(format!("duplicate field '{field}' in {rule}")));
         }
 
-        params.push(ParamAttr::Named(field, param_value(nested.value()?)?));
+        params.push((field, param_value(nested.value()?)?));
         Ok(())
     })?;
 

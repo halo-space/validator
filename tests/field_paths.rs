@@ -628,3 +628,43 @@ fields:
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn explicit_field_parameter_binds_unannotated_and_nested_targets() {
+    struct Same;
+    impl Rule for Same {
+        fn signature(&self) -> Signature {
+            Signature::field("other")
+        }
+        async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+            let target = field.params().text("other").unwrap();
+            Ok(field.sibling(target).and_then(Value::string) == field.value().string())
+        }
+    }
+
+    #[derive(Validate)]
+    struct Request {
+        left: String,
+        contact: Option<Contact>,
+        #[validate(field(name = "same", param = "other", target = "left"))]
+        right: String,
+        #[validate(field(name = "same", target = "contact.email", param = "other"))]
+        email: String,
+    }
+
+    let v = Validator::new().rule("same", Same).unwrap();
+    let mut data = Request {
+        left: "a".into(),
+        right: "a".into(),
+        contact: Some(Contact { email: "b".into() }),
+        email: "b".into(),
+    };
+    v.validate(&data).await.unwrap();
+    v.partial(&data, ["right", "email"]).await.unwrap();
+    data.left.clear();
+    data.contact = None;
+    let errors = fields(v.validate(&data).await.unwrap_err());
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[0].params().text("other"), Some("left"));
+    assert_eq!(errors[1].params().text("other"), Some("contact.email"));
+}

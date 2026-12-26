@@ -72,6 +72,10 @@ data-dependent short-circuiting.
 | `contains*`, `excludes*`, `startswith`, `endswith`, `startsnotwith`, `endsnotwith` | required `value` | strings |
 | `regex` | required `pattern` | strings |
 
+For integer inputs, `oneofci` and `noneofci` use the same exact comparisons as
+`oneof` and `noneof`. Every candidate must parse as an integer of the expected
+sign, even if an earlier candidate matches. Case folding applies only to strings.
+
 Equivalent expression forms include:
 
 ```text

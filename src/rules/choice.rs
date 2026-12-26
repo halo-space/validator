@@ -56,9 +56,16 @@ fn contains(field: &Field<'_>, rule: &str) -> Result<Option<bool>, crate::Error>
     })
 }
 
-fn contains_ignore_case(field: &Field<'_>) -> Option<bool> {
-    let value = field.value().string()?;
-    field.params().contains_ignore_case("values", &value)
+fn contains_ignore_case(field: &Field<'_>, rule: &str) -> Result<Option<bool>, crate::Error> {
+    // Case folding only applies to text. Keep numeric comparisons exact
+    // and share the same candidate index as oneof and noneof.
+    if matches!(field.value().kind(), Kind::Int(_) | Kind::Uint(_)) {
+        return contains(field, rule);
+    }
+    Ok(field
+        .value()
+        .string()
+        .and_then(|value| field.params().contains_ignore_case("values", &value)))
 }
 
 fn invalid(rule: &str, reason: impl Into<String>) -> crate::Error {

@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.16" }
+halo = { package = "halo-validator", version = "=0.5.17" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -72,6 +72,12 @@ struct Settings {
 `enabled == false` 会通过 `required`。如果要判断字段是否为默认值，使用 `isdefault`。
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
+
+### 升级到 0.5.17
+
+- 自定义跨字段规则使用 `Signature::field("other")` 时，写 `#[validate(field(name = "same", param = "other", target = "left"))]`。目标字段无需额外注解。目标路径拼错会在编译时报告。
+- 对 `Vec<serde_json::Value>` 等动态集合，`dive` 在每个选中元素执行规则前检查该元素的全部直接规则参数。例如 `dive(omitempty, eq = "oops")` 遇到整数 `0` 时返回 `Error::InvalidRuleExpression`。Map 的键和值分别预检。
+- `oneofci` 和 `noneofci` 对整数与 `oneof` 和 `noneof` 使用相同的精确比较。整数候选列表中出现 `nope` 等非法参数时会返回配置错误。字符串仍按 Unicode 小写形式比较。
 
 ### 升级到 0.5.12
 

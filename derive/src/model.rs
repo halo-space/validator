@@ -7,7 +7,7 @@ pub(super) enum RuleAttr {
     Alias(String),
     FieldRule {
         name: String,
-        params: Vec<ParamAttr>,
+        targets: Targets,
     },
     UniqueFields {
         paths: Vec<ItemPath>,
@@ -27,7 +27,14 @@ pub(super) struct ItemPath {
 pub(super) enum ParamAttr {
     Positional(String),
     Named(String, String),
-    List(String, Vec<String>),
+}
+
+// The target path is independent of the parameter name chosen by the rule.
+#[derive(Clone, Debug)]
+pub(super) enum Targets {
+    Path { parameter: String, target: String },
+    Fields(Vec<String>),
+    Conditions(Vec<(String, String)>),
 }
 
 #[derive(Clone, Debug)]

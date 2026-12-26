@@ -198,3 +198,81 @@ async fn alias_branches_keep_omit_and_alternative_boundaries() {
         assert_eq!((first.rule(), first.reason()), ("choice", "min|eq"));
     }
 }
+
+#[tokio::test]
+async fn dynamic_dive_preflights_each_selected_element_before_short_circuiting() {
+    #[derive(Validate)]
+    struct Rows {
+        #[validate(dive(omitempty, eq = "oops"))]
+        items: Vec<Json>,
+        #[validate(dive(keys(required), values(omitempty, alias = "broken")))]
+        entries: std::collections::BTreeMap<String, Json>,
+    }
+    for fast in [false, true] {
+        let v = Validator::from(Config::new().fail_fast(fast))
+            .alias("broken", "required|eq=oops")
+            .unwrap();
+        let rows = Rows {
+            items: vec![json!("oops"), json!(0)],
+            entries: [("x".into(), json!(false))].into(),
+        };
+        v.partial(&rows, ["items[0]"]).await.unwrap();
+        for path in ["items", "items[1]", r#"entries["x"]"#] {
+            assert!(
+                matches!(
+                    v.partial(&rows, [path]).await,
+                    Err(Error::InvalidRuleExpression { .. })
+                ),
+                "{path}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn dive_preflight_precedes_checks_without_repeating_static_or_dynamic_work() {
+    #[derive(Validate)]
+    struct Rows {
+        #[validate(dive(observed, eq = "oops"))]
+        items: Vec<Json>,
+        #[validate(dive(observed))]
+        strings: Vec<String>,
+    }
+    let calls = Arc::new(Calls::default());
+    let v = Validator::from(Config::new().fail_fast(true))
+        .rule("observed", Observed(calls.clone()))
+        .unwrap();
+    let mut rows = Rows {
+        items: vec![json!(0)],
+        strings: vec!["s".into(); 3],
+    };
+    assert!(matches!(
+        v.validate(&rows).await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    assert_eq!(calls.checks.load(Relaxed), 0);
+    calls.preflight.store(0, Relaxed);
+    rows.items = vec![json!("oops"); 2];
+    v.validate(&rows).await.unwrap();
+    // One type preflight per collection and one concrete preflight per dynamic item.
+    assert_eq!(calls.preflight.load(Relaxed), 4);
+    assert_eq!(calls.checks.load(Relaxed), 5);
+}
+
+#[tokio::test]
+async fn nested_dive_preflights_only_the_current_dynamic_item() {
+    #[derive(Validate)]
+    struct Matrix {
+        #[validate(dive(dive(omitempty, oneofci("x", "y"))))]
+        cells: Vec<Vec<Json>>,
+    }
+    let v = Validator::new();
+    let matrix = Matrix {
+        cells: vec![vec![json!("X"), json!(null)], vec![json!(0)]],
+    };
+    v.partial(&matrix, ["cells[0]"]).await.unwrap();
+    assert!(matches!(
+        v.validate(&matrix).await,
+        Err(Error::InvalidRuleExpression { expression, .. }) if expression == "oneofci"
+    ));
+}

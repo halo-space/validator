@@ -1,0 +1,7 @@
+error: validate rule 'same' references unknown field 'missing' in path 'missing'
+ --> tests/ui/field_param_unknown.rs:3:17
+  |
+3 | #[derive(Debug, Validate)]
+  |                 ^^^^^^^^
+  |
+  = note: this error originates in the derive macro `Validate` (in Nightly builds, run with -Z macro-backtrace for more info)
