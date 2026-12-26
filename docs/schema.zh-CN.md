@@ -61,6 +61,8 @@ Schema 配置采用严格模式：顶层只允许 `fields`，字段定义只允�
 
 Schema 面向 JSON/YAML 数据。它支持把 `datetime` 当成字符串规则使用，但不支持原生 `SystemTime` 值，也不支持 `type: time`。数字规则按 Schema 声明族执行：`int` 使用有符号整数，`uint` 使用无符号整数，`float` 只接受浮点形式。整数值不能通过 `type: float`，浮点值也不能通过 `type: int`。
 
+JSON 整数超出常规 `i64`、`u64` 范围时，请在应用中启用 `serde_json/arbitrary_precision` 后再解析输入。校验库保留调用方的依赖配置。比较和 `unique` 按整数精度处理，支持到 `i128` 和 `u128`。待校验的整数超出支持范围，或浮点数的指数导致 `f64` 溢出时，返回 `Error::InvalidData`。已经舍入成浮点数的输入无法恢复原始整数。
+
 Schema 类型名与校验规则名属于不同命名空间。`type: float` 声明字段的数据类型；`number` 是校验谓词，不是类型名。`number` 接受原生数值，以及只包含 ASCII 数字的字符串，例如 `"12345"`，但不接受正负号和小数点。`numeric` 同样接受原生数值，它的字符串形式还可以包含前导正负号和小数部分，例如 `"-12.5"`。因此 `number` 可以写在 `rules` 中，但不能写成 Schema `type`。
 
 `type: array` 下的 `fields` 描述对象元素，可以直接按元素字段去重：
@@ -93,6 +95,8 @@ Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`se
 `check_serde` 会先取得并编译 Schema，再调用用户的序列化实现，因此 `MissingSchema` 或非法 Schema 配置不会被自定义 serializer 错误遮住。
 
 同一对象中有两个字段序列化为相同的 JSON 键时，`check_serde` 返回 `Error::InvalidData`。这包括 `serde(flatten)`、`serde(rename)` 造成的同名字段，以及整数 `1` 和字符串 `"1"` 这样的 Map 键。不同对象可以使用相同键名，跳过序列化的字段不参与检查。提前转换成 `serde_json::Value` 后，`check_map` 无法发现已被覆盖的键。
+
+顶层和嵌套的 `serde_json::value::RawValue` 同样检查重复键，内部 JSON 与外层对象共用序列化深度上限。键名按 JSON 转义解码后的文本比较，`"a"` 和 `"\u0061"` 视为同名。
 
 `check_serde` 遇到 NaN 或正负无穷会返回 `Error::InvalidData`，包括嵌套容器中的浮点数。真实的空值和 `None` 保持原有语义。`f32` 使用其十进制表示。如果先转成 `serde_json::Value`，非有限数可能已经变成空值，`check_map` 无法还原。
 

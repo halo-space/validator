@@ -144,7 +144,12 @@ impl Group {
         }
 
         match value {
-            Some(value) => self.params(target, value, context, scope),
+            Some(value) => {
+                if let Some(error) = value.__input_error() {
+                    return Err(error);
+                }
+                self.params(target, value, context, scope)
+            }
             // An empty dynamic collection has no concrete element type yet.
             // As in schema preflight, defer kind-specific checks to actual data.
             None => self.params(target, &TypeValue { kind: Kind::Option }, context, scope),

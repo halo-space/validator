@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use serde_json::Value as JsonValue;
 
-use super::{FloatKind, IntKind, Kind, UintKind, Value};
+use super::{FloatKind, IntKind, Kind, Number, UintKind, Value};
 
 impl Value for JsonValue {
     fn kind(&self) -> Kind {
@@ -14,14 +14,27 @@ impl Value for JsonValue {
                     Kind::Int(IntKind::I64)
                 } else if number.as_u64().is_some() {
                     Kind::Uint(UintKind::U64)
-                } else {
+                } else if number.is_f64() {
                     Kind::Float(FloatKind::F64)
+                } else if number.as_u128().is_some() {
+                    Kind::Uint(UintKind::U128)
+                } else if number.as_i128().is_some() {
+                    Kind::Int(IntKind::I128)
+                } else {
+                    Kind::Other
                 }
             }
             JsonValue::String(_) => Kind::String,
             JsonValue::Array(_) => Kind::Vec,
             JsonValue::Object(_) => Kind::Map,
         }
+    }
+
+    fn __input_error(&self) -> Option<crate::Error> {
+        self.as_number()?;
+        (self.kind() == Kind::Other).then(|| crate::Error::InvalidData {
+            reason: "JSON number outside the supported i128, u128 or finite f64 range".into(),
+        })
     }
 
     fn is_none(&self) -> bool {
@@ -33,9 +46,13 @@ impl Value for JsonValue {
             JsonValue::Null => false,
             JsonValue::Bool(value) => value.required(),
             JsonValue::Number(number) => {
-                number.as_i64().is_some_and(|value| value != 0)
-                    || number.as_u64().is_some_and(|value| value != 0)
-                    || number.as_f64().is_some_and(|value| value != 0.0)
+                if let Some(value) = number.as_i128() {
+                    value != 0
+                } else if let Some(value) = number.as_u128() {
+                    value != 0
+                } else {
+                    number.as_f64() != Some(0.0)
+                }
             }
             JsonValue::String(value) => !value.is_empty(),
             JsonValue::Array(value) => !value.is_empty(),
@@ -71,15 +88,33 @@ impl Value for JsonValue {
     }
 
     fn int(&self) -> Option<i128> {
-        self.as_i64().map(i128::from)
+        self.as_number()?.as_i128()
     }
 
     fn uint(&self) -> Option<u128> {
-        self.as_u64().map(u128::from)
+        self.as_number()?.as_u128()
     }
 
     fn float(&self) -> Option<f64> {
-        self.as_f64()
+        // Preserve explicit float access for previously supported JSON
+        // scalars. Wide integer keys must never fall back to a rounded f64.
+        let number = self.as_number()?;
+        if number.is_i64() || number.is_u64() || number.is_f64() {
+            number.as_f64()
+        } else {
+            None
+        }
+    }
+
+    fn number(&self) -> Option<Number> {
+        // as_i128 can also read a u64 above i64::MAX. Keep the public
+        // representation consistent with kind() for these values.
+        match self.kind() {
+            Kind::Int(_) => self.int().map(Number::Int),
+            Kind::Uint(_) => self.uint().map(Number::Uint),
+            Kind::Float(_) => self.as_f64().map(Number::Float),
+            _ => None,
+        }
     }
 
     fn boolean(&self) -> Option<bool> {

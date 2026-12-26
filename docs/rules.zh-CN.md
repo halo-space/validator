@@ -65,6 +65,8 @@ unique(email,profile.id)
 - `std::time::SystemTime` 支持无参数时间比较，也支持同类型 `*_field` 字段间比较。
 - `Option::None` 会跳过非 `required` 规则，但会让 `required` 失败。
 
+浮点比较、范围和跨字段条件的参数必须在声明精度下为有限数。`ne=NaN`、`lt=inf`、`max=1e999` 会在参数预检时返回 `Error::InvalidRuleExpression`。`1e39` 可以用作 `f64` 的边界，转换成 `f32` 时会溢出。字符串仍然可以按字面量匹配 `"NaN"`。
+
 Equality 规则比较字符串内容，不比较长度。`length` 不允许空参数，也不允许 `exact` 与 `min` / `max` 混用；`length` 和 `range` 会在参数预检阶段拒绝倒置边界。
 
 Choice 类规则会根据字段类型分派，当前支持字符串、有符号整数和无符号整数。

@@ -586,3 +586,70 @@ async fn json_serde_checks_large_structs_even_with_inexact_size_hints() {
         );
     }
 }
+
+#[path = "consumer/precision.rs"]
+mod precision;
+#[path = "consumer/raw.rs"]
+mod raw;
+
+#[tokio::test]
+async fn nonfinite_limits_are_rejected_before_execution() {
+    let v = Validator::new();
+    for expr in [
+        "max=1e999",
+        "ne=NaN",
+        "eq=NaN",
+        "gt=inf",
+        "range(min=-inf,max=inf)",
+        "omitempty,min=-inf",
+        "min=0|lt=NaN",
+    ] {
+        assert!(
+            matches!(
+                v.compile::<f64>(expr),
+                Err(Error::InvalidRuleExpression { .. })
+            ),
+            "{expr}"
+        );
+        assert!(
+            matches!(
+                v.value(&0f32, expr).await,
+                Err(Error::InvalidRuleExpression { .. })
+            ),
+            "{expr}"
+        );
+        let schema =
+            Schema::from_json(json!({"fields":{"x":{"type":"float","rules":expr}}}).to_string())
+                .unwrap();
+        assert!(
+            matches!(
+                Validator::with_schema(schema).prepare(),
+                Err(Error::InvalidRuleExpression { .. })
+            ),
+            "{expr}"
+        );
+    }
+    assert!(v.compile::<f32>("max=1e39").is_err());
+    v.compile::<f64>("max=1e39").unwrap();
+    v.value(&"NaN", "eq=NaN").await.unwrap();
+    v.value(&"inf", "eq=inf").await.unwrap();
+    #[derive(Validate)]
+    struct Data {
+        amount: Option<f32>,
+        #[validate(required_if(amount = "1e39"))]
+        reason: String,
+    }
+    assert!(matches!(
+        v.validate(&Data {
+            amount: None,
+            reason: String::new()
+        })
+        .await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    let s=Schema::from_json(r#"{"fields":{"rate":{"type":"float"},"reason":{"rules":[{"required_if":{"rate":"NaN"}}]}}}"#).unwrap();
+    assert!(matches!(
+        Validator::with_schema(s).prepare(),
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+}

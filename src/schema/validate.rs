@@ -49,6 +49,9 @@ impl<'a> Frame<'a> {
         for (i, (name, field, value)) in access.fields().enumerate().skip(self.field) {
             let target = FieldTarget::new(path, name);
             let raw = value.raw().filter(|v| !v.is_null());
+            if let Some(error) = raw.and_then(Value::__input_error) {
+                return Err(error);
+            }
             if let (Some(ty), Some(raw)) = (field.ty, raw)
                 && !ty.matches(raw)
             {

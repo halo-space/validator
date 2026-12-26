@@ -88,6 +88,14 @@ unsigned, and `float` requires a floating-point JSON/YAML value. An integer
 token is rejected for `type: float`, and a floating-point token is rejected for
 `type: int`.
 
+For JSON integers outside the usual `i64` and `u64` ranges, enable
+`serde_json/arbitrary_precision` in the consuming project before parsing.
+The validator leaves this dependency feature under the application's control.
+Comparisons and `unique` preserve integers through `i128` and `u128`. A
+validated number outside the supported integer range or a floating-point
+exponent that overflows `f64` returns `Error::InvalidData`. A value already
+rounded to a float cannot recover the original integer digits.
+
 Schema type names and validation rule names belong to different namespaces.
 `type: float` declares the field's data type. The `number` rule is a predicate:
 it accepts native numeric values and strings containing ASCII digits only, such
@@ -146,6 +154,10 @@ produce the same JSON key. This includes collisions from `serde(flatten)`,
 `serde(rename)` and map keys such as the integer `1` and the string `"1"`.
 Different objects may reuse a key. Skipped fields do not count. If you build
 a `serde_json::Value` first, `check_map` cannot detect keys already overwritten.
+
+The same checks apply to top-level and nested `serde_json::value::RawValue`.
+Embedded JSON shares the outer serialization depth budget. Duplicate keys are
+compared after decoding JSON escapes, so `"a"` and `"\u0061"` collide.
 
 `check_serde` rejects NaN and infinite floats anywhere in the serialized
 data with `Error::InvalidData`. Real nulls and `None` keep their usual

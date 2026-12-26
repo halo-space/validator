@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 pub(crate) struct Limits {
     pub(crate) signed: Option<i128>,
     pub(crate) unsigned: Option<u128>,
-    pub(crate) single: Option<f32>,
+    pub(crate) single: Option<f64>,
     pub(crate) double: Option<f64>,
 }
 
@@ -107,8 +107,8 @@ impl Params {
             Arc::new(Limits {
                 signed: text.parse().ok(),
                 unsigned: text.parse().ok(),
-                single: text.parse().ok(),
-                double: text.parse().ok(),
+                single: super::FloatKind::F32.limit(text),
+                double: super::FloatKind::F64.limit(text),
             })
         }))
     }

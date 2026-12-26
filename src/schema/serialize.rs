@@ -1,6 +1,7 @@
 //! Check numbers and object keys before JSON conversion loses information.
 mod key;
 mod object;
+mod raw;
 
 use std::collections::HashSet;
 
@@ -78,8 +79,17 @@ impl<S: Serializer> Serializer for Checked<S> {
 
     object! {
         SerializeMap(HashSet<String>) => serialize_map(len: Option<usize>),
-        SerializeStruct(Fields) => serialize_struct(name: &'static str, len: usize),
         SerializeStructVariant(Fields) => serialize_struct_variant(name: &'static str, index: u32, variant: &'static str, len: usize)
+    }
+
+    type SerializeStruct = raw::Struct<S>;
+
+    fn serialize_struct(
+        self,
+        name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        raw::Struct::new(self.0, self.1, name, len)
     }
 
     fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {

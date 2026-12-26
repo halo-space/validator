@@ -84,24 +84,15 @@ pub(crate) fn values_are_unique<'a>(
     let mut seen = Seen::new(items.size_hint().0);
 
     for item in items {
-        match part(Some(Item {
-            value: item,
-            declared: None,
-        })) {
-            Ok(Some(part)) => {
-                if !seen.insert(part) {
-                    return Ok(false);
-                }
-            }
-            Ok(None) => {}
-            Err(kind) => {
-                return Err(Error::InvalidRuleExpression {
-                    expression: "unique".to_owned(),
-                    reason: format!(
-                        "collection item with kind {kind:?} cannot be used as a unique key"
-                    ),
-                });
-            }
+        if let Some(key) = part(
+            Some(Item {
+                value: item,
+                declared: None,
+            }),
+            None,
+        )? && !seen.insert(key)
+        {
+            return Ok(false);
         }
     }
 
@@ -125,7 +116,7 @@ pub(crate) fn fields_are_unique(items: &dyn Items, fields: &[String]) -> Result<
     let mut seen = HashMap::with_capacity(capacity);
     let hashes = RandomState::new();
     let mut unique = true;
-    let mut invalid: Option<(String, Kind)> = None;
+    let mut invalid = None;
 
     items.visit(fields, &mut |values| {
         let start = parts.len();
@@ -133,21 +124,21 @@ pub(crate) fn fields_are_unique(items: &dyn Items, fields: &[String]) -> Result<
 
         for field in fields {
             let Some(value) = values.next() else {
-                invalid = Some((field.clone(), Kind::Other));
+                invalid = Some(invalid_key(Some(field), Kind::Other));
                 return false;
             };
-            match part(value) {
+            match part(value, Some(field)) {
                 Ok(Some(part)) => parts.push(part),
                 Ok(None) => distinct = true,
-                Err(kind) => {
-                    invalid = Some((field.clone(), kind));
+                Err(error) => {
+                    invalid = Some(error);
                     return false;
                 }
             }
         }
 
         if values.next().is_some() {
-            invalid = Some(("<row>".to_owned(), Kind::Other));
+            invalid = Some(invalid_key(Some("<row>"), Kind::Other));
             return false;
         }
         if distinct {
@@ -171,14 +162,7 @@ pub(crate) fn fields_are_unique(items: &dyn Items, fields: &[String]) -> Result<
         true
     })?;
 
-    if let Some((field, kind)) = invalid {
-        return Err(Error::InvalidRuleExpression {
-            expression: "unique".to_owned(),
-            reason: format!("field '{field}' with kind {kind:?} cannot be used as a unique key"),
-        });
-    }
-
-    Ok(unique)
+    invalid.map_or(Ok(unique), Err)
 }
 
 fn field_is_unique(items: &dyn Items, fields: &[String]) -> Result<bool, Error> {
@@ -191,15 +175,15 @@ fn field_is_unique(items: &dyn Items, fields: &[String]) -> Result<bool, Error> 
 
     items.visit(fields, &mut |values| {
         let Some(value) = values.next() else {
-            invalid = Some(Kind::Other);
+            invalid = Some(invalid_key(Some(field), Kind::Other));
             return false;
         };
         if values.next().is_some() {
-            invalid = Some(Kind::Other);
+            invalid = Some(invalid_key(Some(field), Kind::Other));
             return false;
         }
 
-        match part(value) {
+        match part(value, Some(field)) {
             Ok(Some(part)) => {
                 if !seen.insert(part) {
                     unique = false;
@@ -207,25 +191,29 @@ fn field_is_unique(items: &dyn Items, fields: &[String]) -> Result<bool, Error> 
                 }
             }
             Ok(None) => {}
-            Err(kind) => {
-                invalid = Some(kind);
+            Err(error) => {
+                invalid = Some(error);
                 return false;
             }
         }
         true
     })?;
 
-    if let Some(kind) = invalid {
-        return Err(Error::InvalidRuleExpression {
-            expression: "unique".to_owned(),
-            reason: format!("field '{field}' with kind {kind:?} cannot be used as a unique key"),
-        });
-    }
-
-    Ok(unique)
+    invalid.map_or(Ok(unique), Err)
 }
 
-fn part<'a>(value: Option<Item<'a>>) -> Result<Option<Part<'a>>, Kind> {
+fn invalid_key(field: Option<&str>, kind: Kind) -> Error {
+    let label = field.map_or_else(
+        || "collection item".to_owned(),
+        |name| format!("field '{name}'"),
+    );
+    Error::InvalidRuleExpression {
+        expression: "unique".to_owned(),
+        reason: format!("{label} with kind {kind:?} cannot be used as a unique key"),
+    }
+}
+
+fn part<'a>(value: Option<Item<'a>>, field: Option<&str>) -> Result<Option<Part<'a>>, Error> {
     let Some(Item { value, declared }) = value else {
         return Ok(Some(Part::None));
     };
@@ -248,7 +236,11 @@ fn part<'a>(value: Option<Item<'a>>) -> Result<Option<Part<'a>>, Kind> {
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map | Kind::Option | Kind::Other => None,
     };
 
-    part.ok_or(kind).map(Some)
+    part.map(Some).ok_or_else(|| {
+        value
+            .__input_error()
+            .unwrap_or_else(|| invalid_key(field, kind))
+    })
 }
 
 fn float_key(value: f64) -> u64 {

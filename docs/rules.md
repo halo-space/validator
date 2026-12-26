@@ -91,6 +91,11 @@ Ordered comparison and size rules dispatch by field type:
   captured `now` and same-kind `*_field` comparison.
 - `Option::None` skips non-`required` rules and fails `required`.
 
+Floating-point comparisons, ranges and cross-field conditions require finite
+parameters in the declared precision. Preflight returns `Error::InvalidRuleExpression`
+for `ne=NaN`, `lt=inf` or `max=1e999`. A boundary of `1e39` fits `f64` but
+overflows `f32`. Text equality still accepts the literal string `"NaN"`.
+
 Equality rules compare string content instead of length. `length` rejects an
 empty configuration and does not allow `exact` together with `min` or `max`;
 `length` and `range` reject reversed bounds during parameter preflight.

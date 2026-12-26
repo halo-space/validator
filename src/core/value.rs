@@ -78,6 +78,17 @@ pub enum FloatKind {
     F64,
 }
 
+impl FloatKind {
+    // Round in the declared precision before accepting a rule parameter.
+    pub(crate) fn limit(self, text: &str) -> Option<f64> {
+        let value = match self {
+            Self::F32 => f64::from(text.parse::<f32>().ok()?),
+            Self::F64 => text.parse().ok()?,
+        };
+        value.is_finite().then_some(value)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// A normalized numeric value exposed by [`Value::number`].
 pub enum Number {
@@ -99,6 +110,13 @@ pub trait Value: Sync {
     where
         Self: Sized,
     {
+        None
+    }
+
+    // Dynamic inputs can contain a number outside all supported Rust types.
+    // Report it before preflight or an empty-value shortcut can hide it.
+    #[doc(hidden)]
+    fn __input_error(&self) -> Option<crate::Error> {
         None
     }
 

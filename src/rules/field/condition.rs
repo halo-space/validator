@@ -1,5 +1,5 @@
 use crate::core::{Error, Registry};
-use crate::{Field, FloatKind, Kind, Rule, Signature, Value};
+use crate::{Field, Kind, Rule, Signature, Value};
 
 #[derive(Clone, Copy, Debug)]
 enum Condition {
@@ -162,21 +162,14 @@ fn matches_value(
         Kind::Uint(_) => expected
             .parse::<u128>()
             .is_ok_and(|expected| value.uint() == Some(expected)),
-        Kind::Float(precision) => {
-            decimal(precision, expected).is_ok_and(|expected| value.float() == Some(expected))
-        }
+        Kind::Float(precision) => precision
+            .limit(expected)
+            .is_some_and(|expected| value.float() == Some(expected)),
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => expected
             .parse::<usize>()
             .is_ok_and(|expected| value.len() == Some(expected)),
         Kind::Time | Kind::Option | Kind::Other => false,
     })
-}
-
-fn decimal(precision: FloatKind, text: &str) -> Result<f64, std::num::ParseFloatError> {
-    match precision {
-        FloatKind::F32 => text.parse::<f32>().map(f64::from),
-        FloatKind::F64 => text.parse(),
-    }
 }
 
 fn validate_expected(
@@ -197,9 +190,7 @@ fn validate_expected(
         Kind::Bool => expected.parse::<bool>().map(|_| ()).map_err(|_| "boolean"),
         Kind::Int(_) => expected.parse::<i128>().map(|_| ()).map_err(|_| "int"),
         Kind::Uint(_) => expected.parse::<u128>().map(|_| ()).map_err(|_| "uint"),
-        Kind::Float(precision) => decimal(precision, expected)
-            .map(|_| ())
-            .map_err(|_| "float"),
+        Kind::Float(precision) => precision.limit(expected).map(|_| ()).ok_or("finite float"),
         Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => expected
             .parse::<usize>()
             .map(|_| ())

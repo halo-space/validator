@@ -366,7 +366,8 @@ impl Validator {
 
     /// Serializes a value to JSON and validates it against the configured schema.
     /// Non-finite floats and duplicate keys within a serialized object
-    /// return [Error::InvalidData], including collisions from Serde flattening.
+    /// return [Error::InvalidData]. This includes Serde flattening collisions
+    /// and duplicates in embedded JSON from serde_json's `RawValue`.
     pub async fn check_serde<T>(&self, value: &T) -> Result<(), Error>
     where
         T: serde::Serialize + Sync + ?Sized,

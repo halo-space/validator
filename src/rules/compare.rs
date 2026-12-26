@@ -367,7 +367,6 @@ fn f32_limit(field: &Field<'_>, name: &str) -> Result<f64, Error> {
         .limits(name)
         .ok_or_else(|| missing_limit(name))?
         .single
-        .map(f64::from)
         .ok_or_else(|| invalid_limit(name, field.params().text(name).unwrap_or_default(), "f32"))
 }
 

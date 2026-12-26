@@ -17,7 +17,7 @@ use std::sync::Arc;
 use serde_json::Value as JsonValue;
 
 use crate::core::{Expr, Registry};
-use crate::{Error, FloatKind, IntKind, Kind, UintKind};
+use crate::{Error, FloatKind, IntKind, Kind, UintKind, Value};
 
 pub(crate) use self::compile::Tree;
 use self::parser::{
@@ -277,8 +277,8 @@ impl Type {
         match self {
             Self::String => value.is_string(),
             Self::Bool => value.is_boolean(),
-            Self::Int => value.as_i64().is_some(),
-            Self::Uint => value.as_u64().is_some(),
+            Self::Int => value.int().is_some(),
+            Self::Uint => value.uint().is_some(),
             Self::Float => value.as_number().is_some_and(serde_json::Number::is_f64),
             Self::Array => value.is_array(),
             Self::Object => value.is_object(),

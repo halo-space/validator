@@ -3,18 +3,25 @@ use serde_json::{Deserializer, Map, Value};
 use std::fmt;
 
 pub(super) fn parse(input: &str) -> serde_json::Result<Value> {
+    parse_with_limit(input, usize::MAX)
+}
+
+pub(super) fn parse_with_limit(input: &str, remaining: usize) -> serde_json::Result<Value> {
     let mut parser = Deserializer::from_str(input);
-    let value = Strict.deserialize(&mut parser)?;
+    let value = Strict(remaining).deserialize(&mut parser)?;
     parser.end()?;
     Ok(value)
 }
 
 // Check keys before materializing each object. A Value alone loses duplicates.
-struct Strict;
+struct Strict(usize);
 
 impl<'de> DeserializeSeed<'de> for Strict {
     type Value = Value;
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        if self.0 == 0 {
+            return Err(D::Error::custom("serialization exceeds depth limit"));
+        }
         d.deserialize_any(self)
     }
 }
@@ -47,7 +54,7 @@ impl<'de> Visitor<'de> for Strict {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut values = Vec::new();
-        while let Some(value) = seq.next_element_seed(Strict)? {
+        while let Some(value) = seq.next_element_seed(Strict(self.0 - 1))? {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -61,9 +68,11 @@ impl<'de> Visitor<'de> for Strict {
                 return text.parse().map(Value::Number).map_err(A::Error::custom);
             };
             if values.contains_key(&key) {
-                return Err(A::Error::custom(format!("duplicate schema key '{key}'")));
+                return Err(A::Error::custom(format!(
+                    "duplicate JSON object key '{key}'"
+                )));
             }
-            values.insert(key, map.next_value_seed(Strict)?);
+            values.insert(key, map.next_value_seed(Strict(self.0 - 1))?);
         }
         Ok(Value::Object(values))
     }

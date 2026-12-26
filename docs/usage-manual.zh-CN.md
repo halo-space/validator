@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.10" }
+halo = { package = "halo-validator", version = "=0.5.11" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -250,6 +250,10 @@ Validator::with_schema(schema).check_serde(&user).await?;
 ```
 
 使用 `serde(flatten)` 或 `serde(rename)` 时，请确保同一对象内的 JSON 键唯一。从 `0.5.10` 起，`check_serde` 遇到重复键会返回 `Error::InvalidData`。请直接传入原始对象，`check_map` 无法发现转换成 JSON 值时已被覆盖的字段。
+
+从 `0.5.11` 起，`check_serde` 也检查 `serde_json::value::RawValue` 内部的重复键。若 JSON 使用超出 64 位范围的整数 ID，请在应用中配置 `serde_json = { version = "1", features = ["arbitrary_precision"] }`，再解析数据。这样比较和 `unique` 可以精确处理到 `i128`、`u128`。已经转换为浮点数的 ID 无法恢复原始精度。
+
+浮点规则的边界值和条件参数必须是声明精度下的有限数。`max=1e999` 或 `ne=NaN` 等配置会返回 `Error::InvalidRuleExpression`。
 
 如果业务字段可能出现 NaN 或无穷大，直接将原始对象传给 `check_serde`。这些值会返回 `Error::InvalidData`。提前转为 JSON 可能丢失非有限数与空值的区别。
 

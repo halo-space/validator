@@ -61,6 +61,14 @@ impl CoreValue for Field<'_> {
         self.value.and_then(CoreValue::uint)
     }
 
+    fn number(&self) -> Option<crate::Number> {
+        match self.ty {
+            Some(Type::Uint) => self.uint().map(crate::Number::Uint),
+            Some(Type::Int) => self.int().map(crate::Number::Int),
+            _ => self.value.and_then(CoreValue::number),
+        }
+    }
+
     fn float(&self) -> Option<f64> {
         self.value.and_then(CoreValue::float)
     }

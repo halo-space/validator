@@ -74,6 +74,20 @@ halo-validator-derive = {{ path = {json.dumps(str(DERIVE))} }}
         subprocess.run([TARGET / "debug" / binary.stem], cwd=project, check=True)
     print(f"Verified {len(list(bins.glob('*.rs')))} consumer examples for {VERSION}")
 
+    # Exercise dependency feature unification outside the workspace. The
+    # validator's own dev-dependencies enable both features together.
+    # Keep Cargo from rebuilding all example binaries for every feature set.
+    bins.rename(project / "verified")
+    tests = project / "tests"
+    tests.mkdir()
+    for case, feature in (("default", None), ("raw", "raw_value"), ("precision", "arbitrary_precision")):
+        shutil.copy(ROOT / "tests" / "consumer" / f"{case}.rs", tests)
+        cmd = ["cargo", "test", "--offline", "--target-dir", TARGET, "--test", case]
+        if feature:
+            cmd.extend(["--features", f"serde_json/{feature}"])
+        subprocess.run(cmd, cwd=project, check=True)
+    print(f"Verified default, raw_value and arbitrary_precision consumers for {VERSION}")
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:

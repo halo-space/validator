@@ -12,6 +12,10 @@ impl<T: Value> Value for Option<T> {
         T::declared_kind()
     }
 
+    fn __input_error(&self) -> Option<crate::Error> {
+        self.as_ref().and_then(Value::__input_error)
+    }
+
     fn is_none(&self) -> bool {
         self.is_none()
     }
@@ -42,6 +46,10 @@ impl<T: Value> Value for Option<T> {
 
     fn uint(&self) -> Option<u128> {
         self.as_ref().and_then(Value::uint)
+    }
+
+    fn number(&self) -> Option<super::Number> {
+        self.as_ref().and_then(Value::number)
     }
 
     fn float(&self) -> Option<f64> {
