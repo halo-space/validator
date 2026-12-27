@@ -187,6 +187,11 @@ such as `{"min": 0.5}` work even when another dependency enables
 `serde_json/arbitrary_precision`. Float rules still compare values using the
 declared floating-point type.
 
+Since 0.5.26, `{"min": 3e23}` and `min=3e23` use the same floating-point
+boundary. The validator enables `serde_json/float_roundtrip`. Cargo unifies
+this feature for consumers sharing the same `serde_json` dependency. The
+application still controls `arbitrary_precision` and `raw_value`.
+
 Schema compilation
 rejects ambiguous error paths even without a cross-field rule. For example,
 a literal `a.b` cannot coexist with child `b` under object `a`. Object arrays

@@ -128,7 +128,7 @@ fn fields<'a>(field: &'a Field<'a>) -> impl Iterator<Item = Option<&'a dyn Value
 
 fn validate_conditions(field: &Field<'_>, condition: Condition) -> Result<(), Error> {
     for (name, expected) in field.params().pairs("conditions").into_iter().flatten() {
-        validate_expected(condition, name, field.sibling_kind(name), expected)?;
+        Expected::parse(condition, name, field.sibling_kind(name)?, expected)?;
     }
     Ok(())
 }
@@ -158,66 +158,82 @@ fn matches_value(
     value: Option<&dyn Value>,
     expected: &str,
 ) -> Result<bool, Error> {
-    validate_expected(condition, name, value.map(Value::kind), expected)?;
     let Some(value) = value else {
         return Ok(false);
     };
-    if expected == "null" || value.is_none() {
-        return Ok(value.is_none() && expected == "null");
-    }
-
-    Ok(match value.kind() {
-        Kind::String => value.string().is_some_and(|value| value == expected),
-        Kind::Bool => expected
-            .parse::<bool>()
-            .is_ok_and(|expected| value.boolean() == Some(expected)),
-        Kind::Int(_) => expected
-            .parse::<i128>()
-            .is_ok_and(|expected| value.int() == Some(expected)),
-        Kind::Uint(_) => expected
-            .parse::<u128>()
-            .is_ok_and(|expected| value.uint() == Some(expected)),
-        Kind::Float(precision) => precision
-            .limit(expected)
-            .is_some_and(|expected| value.float() == Some(expected)),
-        Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => expected
-            .parse::<usize>()
-            .is_ok_and(|expected| value.len() == Some(expected)),
-        Kind::Time | Kind::Option | Kind::Other => false,
-    })
+    let expected = Expected::parse(condition, name, Some(value.kind()), expected)?;
+    Ok(expected.matches(value))
 }
 
-fn validate_expected(
-    condition: Condition,
-    name: &str,
-    kind: Option<Kind>,
-    expected: &str,
-) -> Result<(), Error> {
-    if expected == "null" {
-        return Ok(());
+// Preflight and execution share one conversion, including the precision
+// of float conditions. A dynamic kind can be unknown until a row is read.
+enum Expected<'a> {
+    Null,
+    Unknown,
+    Text(&'a str),
+    Bool(bool),
+    Int(i128),
+    Uint(u128),
+    Float(f64),
+    Length(usize),
+}
+
+impl<'a> Expected<'a> {
+    fn parse(
+        condition: Condition,
+        name: &str,
+        kind: Option<Kind>,
+        expected: &'a str,
+    ) -> Result<Self, Error> {
+        if expected == "null" {
+            return Ok(Self::Null);
+        }
+        let Some(kind) = kind else {
+            return Ok(Self::Unknown);
+        };
+        let invalid = |ty: &str| Error::InvalidRuleExpression {
+            expression: condition.name().to_owned(),
+            reason: format!("condition for field '{name}' must be a valid {ty}, got '{expected}'"),
+        };
+        Ok(match kind {
+            Kind::Option => Self::Unknown,
+            Kind::String => Self::Text(expected),
+            Kind::Bool => Self::Bool(expected.parse().map_err(|_| invalid("boolean"))?),
+            Kind::Int(_) => Self::Int(expected.parse().map_err(|_| invalid("int"))?),
+            Kind::Uint(_) => Self::Uint(expected.parse().map_err(|_| invalid("uint"))?),
+            Kind::Float(precision) => Self::Float(
+                precision
+                    .limit(expected)
+                    .ok_or_else(|| invalid("finite float"))?,
+            ),
+            Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
+                Self::Length(expected.parse().map_err(|_| invalid("collection length"))?)
+            }
+            Kind::Time | Kind::Other => {
+                return Err(Error::InvalidRuleExpression {
+                    expression: condition.name().to_owned(),
+                    reason: format!(
+                        "field '{name}' with kind {kind:?} does not support non-null condition values"
+                    ),
+                });
+            }
+        })
     }
 
-    let Some(kind) = kind else {
-        return Ok(());
-    };
-    let expected_type = match kind {
-        Kind::String | Kind::Time | Kind::Option | Kind::Other => return Ok(()),
-        Kind::Bool => expected.parse::<bool>().map(|_| ()).map_err(|_| "boolean"),
-        Kind::Int(_) => expected.parse::<i128>().map(|_| ()).map_err(|_| "int"),
-        Kind::Uint(_) => expected.parse::<u128>().map(|_| ()).map_err(|_| "uint"),
-        Kind::Float(precision) => precision.limit(expected).map(|_| ()).ok_or("finite float"),
-        Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => expected
-            .parse::<usize>()
-            .map(|_| ())
-            .map_err(|_| "collection length"),
-    };
-
-    expected_type.map_err(|expected_type| Error::InvalidRuleExpression {
-        expression: condition.name().to_owned(),
-        reason: format!(
-            "condition for field '{name}' must be a valid {expected_type}, got '{expected}'"
-        ),
-    })
+    fn matches(self, value: &dyn Value) -> bool {
+        if value.is_none() {
+            return matches!(self, Self::Null);
+        }
+        match self {
+            Self::Null | Self::Unknown => false,
+            Self::Text(text) => value.string().is_some_and(|value| value == text),
+            Self::Bool(b) => value.boolean() == Some(b),
+            Self::Int(n) => value.int() == Some(n),
+            Self::Uint(n) => value.uint() == Some(n),
+            Self::Float(n) => value.float() == Some(n),
+            Self::Length(n) => value.len() == Some(n),
+        }
+    }
 }
 
 impl Condition {

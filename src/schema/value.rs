@@ -29,6 +29,10 @@ impl CoreValue for Field<'_> {
             .unwrap_or(Kind::Option)
     }
 
+    fn __input_error(&self) -> Option<crate::Error> {
+        self.value.and_then(CoreValue::__input_error)
+    }
+
     fn is_none(&self) -> bool {
         self.value.is_none_or(JsonValue::is_null)
     }

@@ -117,8 +117,19 @@ impl<'a> Field<'a> {
         self.now
     }
 
-    pub(crate) fn sibling_kind(&self, name: &str) -> Option<super::Kind> {
-        self.access?.field(name).map(|field| field.kind())
+    pub(crate) fn sibling_kind(&self, name: &str) -> Result<Option<super::Kind>, super::Error> {
+        let Some(field) = self.access.and_then(|access| access.field(name)) else {
+            return Ok(None);
+        };
+        let kind = field.kind();
+        // A dynamic number outside the supported range is bad data, not
+        // an unsupported condition type, even if the sibling comes later.
+        if kind == super::Kind::Other
+            && let Some(error) = field.value().__input_error()
+        {
+            return Err(error);
+        }
+        Ok(Some(kind))
     }
 
     pub(crate) fn items(&self) -> Option<&dyn Items> {

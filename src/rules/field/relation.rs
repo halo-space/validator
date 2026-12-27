@@ -31,10 +31,7 @@ impl Rule for Compare {
         let sibling = field.sibling(name);
 
         Ok(match self.0 {
-            Relation::Contains => strings_contain(field.value(), sibling).unwrap_or(false),
-            Relation::Excludes => {
-                strings_contain(field.value(), sibling).is_none_or(|contains| !contains)
-            }
+            Relation::Contains | Relation::Excludes => contains(field.value(), sibling, self.0),
             relation => compare(field.value(), sibling, relation),
         })
     }
@@ -104,6 +101,16 @@ fn ordering(left: &dyn Value, right: &dyn Value) -> Option<Ordering> {
     }
 }
 
-fn strings_contain(left: &dyn Value, right: Option<&dyn Value>) -> Option<bool> {
-    Some(left.string()?.contains(right?.string()?.as_ref()))
+fn contains(left: &dyn Value, right: Option<&dyn Value>, relation: Relation) -> bool {
+    let Some(text) = left.string() else {
+        return false;
+    };
+    // Only absence means there is nothing to exclude. A present value
+    // without a text representation fails both containment rules.
+    let Some(right) = right.filter(|value| !value.is_none()) else {
+        return matches!(relation, Relation::Excludes);
+    };
+    right.string().is_some_and(|needle| {
+        text.contains(needle.as_ref()) == matches!(relation, Relation::Contains)
+    })
 }

@@ -106,6 +106,8 @@ Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`se
 `serde_json/arbitrary_precision`，也可直接使用 `{"min": 0.5}` 这样的数字参数。
 浮点规则仍按声明的浮点类型比较。
 
+从 0.5.26 起，JSON Schema 中 `{"min": 3e23}` 与 `min=3e23` 使用相同的浮点边界。校验库启用 `serde_json/float_roundtrip`，Cargo 会合并共享同一版本的 `serde_json` 的功能。应用仍可自行选择是否启用 `arbitrary_precision` 和 `raw_value`。
+
 即使没有跨字段规则，编译时也会检查错误路径冲突。字面字段 `a.b` 不能和对象 `a` 下的子字段 `b` 共存。对象数组会保留 `rows[0].name` 这类带下标的路径。
 
 ```rust

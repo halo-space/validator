@@ -75,6 +75,12 @@ struct Settings {
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
 
+### 升级到 0.5.26
+
+- JSON Schema 中的数字参数 `{"min": 3e23}` 与表达式 `min=3e23` 使用相同的浮点边界。项目启用 `serde_json/float_roundtrip`，Cargo 也会为依赖图中共享同一版本的 `serde_json` 启用该功能。比较仍然精确，不引入容差。
+- `fieldexcludes` 对文本字段检查目标字符串是否出现。目标缺失或为 `null` 时通过。两侧有值时，任一侧不能提供文本都会返回字段错误，例如目标为整数 `1`。
+- `required_if`、`required_unless`、`excluded_if`、`excluded_unless`、`skip_unless` 对时间或 `Kind::Other` 字段使用非空值条件时，预检返回 `Error::InvalidRuleExpression`。例如 `IpAddr` 不能直接跟字符串做条件比较。判断是否缺失时仍可写 `required_if(ip = "null")`。需要按 IP 地址匹配时，可在结构体级 `check` 中直接比较 Rust 值。
+
 ### 升级到 0.5.17
 
 - 自定义跨字段规则使用 `Signature::field("other")` 时，写 `#[validate(field(name = "same", param = "other", target = "left"))]`。目标字段无需额外注解。目标路径拼错会在编译时报告。从 `0.5.21` 起，同一个 `field(...)` 中重复指定 `name`、`param` 或 `target` 也会产生编译错误，编译器会标出重复的参数。

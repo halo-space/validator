@@ -164,3 +164,15 @@ async fn json_out_of_range_precedes_object_type_errors_at_root_and_in_arrays() {
         }
     }
 }
+
+#[tokio::test]
+async fn json_invalid_condition_target_keeps_its_input_error() {
+    let v = Validator::with_schema(
+        Schema::from_json(r#"{"fields":{"a":{"rules":"required_if(z=1)"},"z":{}}}"#).unwrap(),
+    );
+    let data: Json = serde_json::from_str(r#"{"z":1e999}"#).unwrap();
+    assert!(matches!(
+        v.check_map(&data).await,
+        Err(Error::InvalidData { .. })
+    ));
+}

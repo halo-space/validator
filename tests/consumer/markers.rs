@@ -175,3 +175,44 @@ async fn json_equal_decimals_match_across_float_widths() {
         assert_eq!(error.fields().unwrap()[0].rule(), "eq_field");
     }
 }
+
+#[tokio::test]
+async fn json_numeric_bounds_match_decimal_rules_without_tolerance() {
+    #[derive(serde::Serialize)]
+    struct Input {
+        n: f64,
+    }
+    // Use literal JSON. Passing the schema through json! would round the
+    // parameter before Schema::from_json could see its original spelling.
+    for decimal in ["3e23", "-1.0123221e-27", "-1.2762222e30"] {
+        let n = decimal.parse::<f64>().unwrap();
+        for (rule, below, above) in [
+            ("eq", false, false),
+            ("min", false, true),
+            ("max", true, false),
+        ] {
+            for rules in [
+                format!(r#"[{{"{rule}":{decimal}}}]"#),
+                format!(r#""{rule}={decimal}""#),
+            ] {
+                let schema = Schema::from_json(format!(
+                    r#"{{"fields":{{"n":{{"type":"float","rules":{rules}}}}}}}"#
+                ))
+                .unwrap();
+                let v = Validator::with_schema(schema);
+                for (value, pass) in [(n.next_down(), below), (n, true), (n.next_up(), above)] {
+                    for result in [
+                        v.check_serde(&Input { n: value }).await,
+                        v.check_map(&json!({"n":value})).await,
+                    ] {
+                        if pass {
+                            result.unwrap();
+                        } else {
+                            assert_eq!(result.unwrap_err().fields().unwrap()[0].rule(), rule);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -232,3 +232,71 @@ async fn optional_presence_and_unique_distinguish_null_from_present_defaults() {
     v.value(&Some(""), "required").await.unwrap();
     v.value(&Some(Vec::<i32>::new()), "required").await.unwrap();
 }
+
+#[tokio::test]
+async fn fieldexcludes_distinguishes_absence_from_unsupported_values() {
+    #[derive(Serialize, Validate)]
+    struct Row {
+        #[validate(fieldexcludes = "needle")]
+        text: serde_json::Value,
+        needle: Option<serde_json::Value>,
+    }
+    let v = Validator::with_schema(
+        Schema::from_json(r#"{"fields":{"text":{"rules":"fieldexcludes=needle"},"needle":{}}}"#)
+            .unwrap(),
+    );
+    v.prepare().unwrap();
+    for (text, needle, pass) in [
+        (json!("123"), None, true),
+        (json!("123"), Some(json!(null)), true),
+        (json!("123"), Some(json!("4")), true),
+        (json!("123"), Some(json!("2")), false),
+        (json!("123"), Some(json!(2)), false),
+        (json!(123), Some(json!("2")), false),
+        (json!(123), None, false),
+        (json!("123"), Some(json!(false)), false),
+        (json!("123"), Some(json!([])), false),
+        (json!(null), Some(json!("2")), true),
+    ] {
+        let input = Row { text, needle };
+        let expected = if pass { vec![] } else { vec!["fieldexcludes"] };
+        assert_eq!(rules(v.validate(&input).await), expected);
+        assert_eq!(rules(v.check_map(&json!(input)).await), expected);
+        assert_eq!(rules(v.check_serde(&input).await), expected);
+    }
+}
+
+#[tokio::test]
+async fn fieldexcludes_rejects_non_text_on_either_side_of_a_typed_rule() {
+    #[derive(Serialize, Validate)]
+    struct Row {
+        #[validate(fieldexcludes = "b")]
+        a: String,
+        #[validate(fieldexcludes = "a")]
+        b: i32,
+    }
+    let input = Row {
+        a: "1".into(),
+        b: 1,
+    };
+    let schema = Schema::from_json(
+        r#"{"fields":{
+        "a":{"type":"string","rules":"fieldexcludes=b"},
+        "b":{"type":"int","rules":"fieldexcludes=a"}
+    }}"#,
+    )
+    .unwrap();
+    let v = Validator::with_schema(schema);
+    for result in [
+        v.validate(&input).await,
+        v.check_map(&json!(input)).await,
+        v.check_serde(&input).await,
+    ] {
+        let fields = result.unwrap_err().into_fields().unwrap();
+        assert_eq!(fields.len(), 2);
+        for (field, name) in fields.iter().zip(["a", "b"]) {
+            assert_eq!(field.field(), name);
+            assert_eq!(field.rule(), "fieldexcludes");
+        }
+    }
+}

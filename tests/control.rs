@@ -196,3 +196,79 @@ async fn skip_unless_cannot_suppress_preflight_errors() {
         ));
     }
 }
+
+#[tokio::test]
+async fn unsupported_conditions_are_rejected_before_short_circuiting() {
+    use std::{net::IpAddr, time::SystemTime};
+
+    #[derive(Validate)]
+    struct Row {
+        ip: IpAddr,
+        time: Option<SystemTime>,
+        enabled: bool,
+        #[validate(required_if(ip = "127.0.0.1"))]
+        a: String,
+        #[validate(omitempty, skip_unless(ip = "127.0.0.1"), min = 5)]
+        b: String,
+        #[validate(excluded_if(enabled = true, time = "yesterday"))]
+        c: String,
+        #[validate(required_unless(enabled = false, time = "now"))]
+        d: String,
+        #[validate(excluded_unless(ip = "127.0.0.1"))]
+        e: String,
+    }
+    let v = Validator::new();
+    for time in [None, Some(SystemTime::UNIX_EPOCH)] {
+        let row = Row {
+            ip: "127.0.0.1".parse().unwrap(),
+            time,
+            enabled: false,
+            a: String::new(),
+            b: String::new(),
+            c: String::new(),
+            d: String::new(),
+            e: String::new(),
+        };
+        for (field, rule, target) in [
+            ("a", "required_if", "ip"),
+            ("b", "skip_unless", "ip"),
+            ("c", "excluded_if", "time"),
+            ("d", "required_unless", "time"),
+            ("e", "excluded_unless", "ip"),
+        ] {
+            let error = v.partial(&row, [field]).await.unwrap_err();
+            assert!(
+                matches!(error, Error::InvalidRuleExpression {ref expression,ref reason}
+                if expression == rule && reason.contains(target)),
+                "{error:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn null_and_presence_checks_remain_valid_for_non_comparable_types() {
+    use std::time::SystemTime;
+    #[derive(Validate)]
+    struct Row {
+        time: Option<SystemTime>,
+        #[validate(required_if(time = "null"))]
+        missing: String,
+        #[validate(required_with("time"))]
+        present: String,
+    }
+    let v = Validator::new();
+    for (time, rule) in [
+        (None, "required_if"),
+        (Some(SystemTime::UNIX_EPOCH), "required_with"),
+    ] {
+        let input = Row {
+            time,
+            missing: String::new(),
+            present: String::new(),
+        };
+        let errors = v.validate(&input).await.unwrap_err().into_fields().unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].rule(), rule);
+    }
+}

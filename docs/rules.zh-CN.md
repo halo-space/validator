@@ -81,6 +81,10 @@ unique(email,profile.id)
 - `std::time::SystemTime` 支持无参数时间比较，也支持同类型 `*_field` 字段间比较。
 - `None`、`Some(None)` 和 `Some(serde_json::Value::Null)` 都表示缺失，无法通过 `required`，匹配 `null` 条件，在 `unique` 中视作相同的键。`Some(false)`、`Some(0)` 和 `Some()` 都满足 `required`。
 
+对文本字段，`fieldcontains` 和 `fieldexcludes` 要求目标能提供文本。目标缺失或为 `null` 时，前者失败，后者通过。目标存在却不能提供文本时，两者都失败。被校验字段本身缺失时，沿用普通规则的跳过行为。
+
+`required_if`、`required_unless`、`excluded_if`、`excluded_unless` 和 `skip_unless` 支持按文本、布尔值、数值和集合长度匹配。对 `Kind::Time` 或 `Kind::Other`（包括 `IpAddr`），只支持 `null` 条件。其他条件在预检时返回 `Error::InvalidRuleExpression`，即使前面的条件已经能决定匹配结果。
+
 浮点比较、范围和跨字段条件的参数必须在声明精度下为有限数。`ne=NaN`、`lt=inf`、`max=1e999` 会在参数预检时返回 `Error::InvalidRuleExpression`。`1e39` 可以用作 `f64` 的边界，转换成 `f32` 时会溢出。字符串仍然可以按字面量匹配 `"NaN"`。
 
 Equality 规则比较字符串内容，不比较长度。`length` 不允许空参数，也不允许 `exact` 与 `min` / `max` 混用；`length` 和 `range` 会在参数预检阶段拒绝倒置边界。

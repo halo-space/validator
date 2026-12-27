@@ -112,6 +112,16 @@ Ordered comparison and size rules dispatch by field type:
   `unique`. Other present options, including `Some(false)`, `Some(0)` and
   `Some("")`, satisfy `required`. Rules that skip missing values still skip them.
 
+For a text field, a missing or null target fails `fieldcontains` and passes
+`fieldexcludes`. If both values are present, both must expose text or the
+rule fails. A missing source still skips both rules.
+
+`required_if`, `required_unless`, `excluded_if`, `excluded_unless` and
+`skip_unless` compare text, booleans, numbers or collection lengths.
+For `Kind::Time` and `Kind::Other` (including `IpAddr`), only a `null`
+condition is supported. Preflight returns `Error::InvalidRuleExpression`
+for other literals even when an earlier condition would decide the result.
+
 Floating-point comparisons, ranges and cross-field conditions require finite
 parameters in the declared precision. Preflight returns `Error::InvalidRuleExpression`
 for `ne=NaN`, `lt=inf` or `max=1e999`. A boundary of `1e39` fits `f64` but

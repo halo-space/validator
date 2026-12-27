@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "halo-validator"
-version = "0.5.25"
+version = "0.5.26"
 dependencies = [
  "criterion",
  "halo-validator-derive",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "halo-validator-derive"
-version = "0.5.25"
+version = "0.5.26"
 dependencies = [
  "proc-macro2",
  "quote",
