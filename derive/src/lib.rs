@@ -73,6 +73,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         .map(|ident| (canonical(ident), ident.clone()))
         .collect::<BTreeMap<_, _>>();
     let mut access_fields = BTreeSet::new();
+    let mut exposed = BTreeSet::new();
     let mut access_paths = BTreeMap::new();
 
     let mut checks = Vec::new();
@@ -130,9 +131,11 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
             quote!(value.map(|record| &record.#field_ident)),
         );
         declarations.push(quote! { #field_name => #lookup, });
+        if access::exposes_value_access(&rules) {
+            exposed.insert(field_name.clone());
+        }
         collect_access(
             &rules,
-            field_ident,
             &field_members,
             &mut access_fields,
             &mut access_paths,
@@ -177,6 +180,15 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         if access_fields.contains(&field_name) {
             access_arms.push(quote! {
                 #field_name => ::core::option::Option::Some(#crate_path::__private::FieldRef::new(#field_name, &self.#field_ident)),
+            });
+        } else if exposed.contains(&field_name) {
+            // A declared target above requires Value. An implicitly exposed
+            // field may only have enough information for a presence check.
+            access_arms.push(quote! {
+                #field_name => {
+                    use #crate_path::__private::Inspect as _;
+                    #crate_path::__private::Segment::new(&self.#field_ident).field_ref(#field_name)
+                },
             });
         }
     }

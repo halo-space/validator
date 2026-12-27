@@ -18,7 +18,7 @@ mod value;
 
 pub use access::{Access, FieldRef};
 #[doc(hidden)]
-pub use access::{Item, ItemVisitor, Items, Projection, Resolve, Segment};
+pub use access::{Inspect, Item, ItemVisitor, Items, Projection, Resolve, Segment, Shape};
 #[doc(hidden)]
 pub use context::Context;
 pub(crate) use context::MAX_DEPTH;

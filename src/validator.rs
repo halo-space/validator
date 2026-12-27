@@ -42,8 +42,8 @@ pub mod valid {
 pub mod __private {
     pub use super::derive::Plan;
     pub use crate::core::{
-        Access, Context, FieldRef, Map, Projection, RawParams, Resolve, Segment, Select, Selector,
-        Spec,
+        Access, Context, FieldRef, Inspect, Map, Projection, RawParams, Resolve, Segment, Select,
+        Selector, Shape, Spec,
     };
     pub use crate::target::{FieldTarget, Path};
     pub use crate::traits::Selective;

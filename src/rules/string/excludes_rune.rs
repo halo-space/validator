@@ -8,14 +8,12 @@ impl Rule for ExcludesRune {
         Signature::text("value")
     }
 
-    async fn check(&self, field: &Field<'_>) -> Result<bool, crate::Error> {
-        let Some((value, expected)) = super::value_and_expected(field, "value") else {
-            return Ok(false);
-        };
-        let Some(expected) = expected.chars().next() else {
-            return Ok(false);
-        };
+    fn validate_params(&self, field: &Field<'_>) -> Result<(), crate::Error> {
+        super::rune(field, "excludesrune").map(|_| ())
+    }
 
-        Ok(!value.contains(expected))
+    async fn check(&self, field: &Field<'_>) -> Result<bool, crate::Error> {
+        let ch = super::rune(field, "excludesrune")?;
+        Ok(field.value().string().is_some_and(|s| !s.contains(ch)))
     }
 }

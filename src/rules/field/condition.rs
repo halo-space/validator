@@ -128,7 +128,7 @@ fn fields<'a>(field: &'a Field<'a>) -> impl Iterator<Item = Option<&'a dyn Value
 
 fn validate_conditions(field: &Field<'_>, condition: Condition) -> Result<(), Error> {
     for (name, expected) in field.params().pairs("conditions").into_iter().flatten() {
-        Expected::parse(condition, name, field.sibling_kind(name)?, expected)?;
+        Expected::parse(condition, name, field.sibling_kind(name), expected)?;
     }
     Ok(())
 }

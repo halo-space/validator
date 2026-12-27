@@ -315,10 +315,28 @@ struct Basket {
 }
 ```
 
-This bound comes from the current static `Value` dispatch model; no runtime
-reflection or hidden fallback is used. A collection field that only uses
-`dive(nested)` is independent from this bound: its elements only need to
-implement `Validate`.
+With `dive(nested)`, the outer `required`, `omitempty`, `min`, `max`, `length`
+and `range` rules can use the container's length. The elements only need to
+derive `Validate`. On an `Option<Detail>`, `required_if` makes the field
+mandatory when the condition matches and still validates a supplied child
+when it does not match. Use `skip_unless` to skip the child in that case.
+
+```rust
+#[derive(Validate)]
+struct Detail {
+    #[validate(required)]
+    title: String,
+}
+
+#[derive(Validate)]
+struct Order {
+    enabled: bool,
+    #[validate(required_if(enabled = true), nested)]
+    detail: Option<Detail>,
+    #[validate(min = 1, dive(nested))]
+    items: Vec<Detail>,
+}
+```
 
 `Value::declared_kind()` defaults to `None` for values whose kind is genuinely
 dynamic, such as JSON. Custom statically typed values should return their kind
@@ -329,6 +347,11 @@ preflight work even when no concrete value is present.
 
 Use `*_field` rules when one field should be compared with a sibling or a
 downward nested field.
+
+When a selected rule references a JSON number outside the supported integer
+or finite floating-point range, validation returns `Error::InvalidData`.
+For example, `partial(&invoice, ["reason"])` still checks the input range of
+`amount` for `required_without("amount")`. Unrelated fields are left alone.
 
 ```rust
 use halo::validator::prelude::*;

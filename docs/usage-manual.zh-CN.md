@@ -75,6 +75,12 @@ struct Settings {
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
 
+### 升级到 0.5.28
+
+- 跨字段规则引用的动态 JSON 数字超出 `i128`、`u128` 或有限 `f64` 的相应范围时会返回 `Error::InvalidData`。只校验 `reason` 时，`required_without("amount")` 也会检查 `amount` 的数值范围。
+- `containsrune` 和 `excludesrune` 只接受单个 Unicode 标量值。空串或多个标量值会在预检时报 `Error::InvalidRuleExpression`。如需检查一组字符，请用 `containsany` 或 `excludesall`。
+- 子结构只需派生 `Validate` 即可组合条件与 `nested`，也可在 `dive(nested)` 前检查容器长度。原有 `Value` 实现仍然生效。
+
 ### 升级到 0.5.26
 
 - JSON Schema 中的数字参数 `{"min": 3e23}` 与表达式 `min=3e23` 使用相同的浮点边界。项目启用 `serde_json/float_roundtrip`，Cargo 也会为依赖图中共享同一版本的 `serde_json` 启用该功能。比较仍然精确，不引入容差。
@@ -121,12 +127,17 @@ struct Profile {
 
 #[derive(Debug, Validate)]
 struct Account {
-    #[validate(required, nested)]
+    enabled: bool,
+    #[validate(required_if(enabled = true), nested)]
     profile: Option<Profile>,
+    #[validate(min = 1, dive(nested))]
+    contacts: Vec<Profile>,
 }
 ```
 
-集合元素使用 `dive(...)`：
+当 `enabled` 为 `false` 时，`profile` 可以省略。传入的 `profile` 仍会校验。如果此时要跳过校验，可改为 `#[validate(skip_unless(enabled = true), nested)]`。无论开关如何，`contacts` 都至少要有一项。
+
+使用 `dive(...)` 逐项校验集合元素。
 
 ```rust
 #[derive(Debug, Validate)]

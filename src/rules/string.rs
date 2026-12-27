@@ -58,3 +58,14 @@ fn value_and_expected<'a>(
 ) -> Option<(Cow<'a, str>, &'a str)> {
     Some((field.value().string()?, field.params().text(expected_name)?))
 }
+
+fn rune(field: &Field<'_>, rule: &str) -> Result<char, crate::Error> {
+    field
+        .params()
+        .text("value")
+        .and_then(|s| s.parse::<char>().ok())
+        .ok_or_else(|| crate::Error::InvalidRuleExpression {
+            expression: rule.to_owned(),
+            reason: "value must contain exactly one Unicode scalar".to_owned(),
+        })
+}

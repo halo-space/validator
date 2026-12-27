@@ -259,9 +259,13 @@ These are intentional limits in the current API surface:
 - Derive code must spell element paths explicitly because a runtime alias cannot
   generate Rust field access. Schema aliases can contain parameterized unique
   expressions because Schema fields are available at runtime.
-- Native collections using generic rules outside `dive(...)` require their
-  element or map value type to implement `Value`; pure `dive(nested)` only
-  requires `Validate`.
+- Derived presence and size checks prefer an existing `Value` implementation.
+  For children deriving only `Validate`, the macro uses presence for `nested`
+  and length for containers with `dive(...)`. Rules that inspect elements
+  directly, such as bare `unique`, still need `Value`.
+- A compiled plan records the target names declared by field signatures,
+  including aliases and alternatives. The validator checks their current
+  input values before reusing parameter checks or taking a shortcut.
 - Native time validation is limited to `std::time::SystemTime`; `Duration`,
   `chrono`, and `time` crate values are not built in.
 - `country_code` and related country aliases are not built in yet.

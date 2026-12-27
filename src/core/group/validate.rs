@@ -4,6 +4,18 @@ use crate::target::FieldTarget;
 use super::model::{Action, Check, FieldMeta, Group, Leaf, Scope, TypeValue};
 
 impl Group {
+    // Input validity belongs to the current row, even for a cached static plan.
+    pub(crate) fn check_inputs(&self, access: &impl Access) -> Result<(), Error> {
+        for name in &self.targets {
+            if let Some(field) = access.field(name)
+                && let Some(error) = field.value().__input_error()
+            {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_spec<V, A>(
         &self,
         target: FieldTarget<'_>,
@@ -15,6 +27,7 @@ impl Group {
         V: Value,
         A: Access,
     {
+        self.check_inputs(access)?;
         let target = FieldMeta::new(target);
         self.declared_params::<V>(
             &target,
@@ -37,6 +50,7 @@ impl Group {
         V: Value,
         A: Access,
     {
+        self.check_inputs(access)?;
         let target = FieldMeta::new(target);
         self.declared_params::<V>(
             &target,
@@ -62,6 +76,7 @@ impl Group {
         A: Access,
         I: Items,
     {
+        self.check_inputs(access)?;
         let target = FieldMeta::new(target);
         self.params(
             &target,

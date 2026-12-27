@@ -176,3 +176,26 @@ async fn json_invalid_condition_target_keeps_its_input_error() {
         Err(Error::InvalidData { .. })
     ));
 }
+
+#[tokio::test]
+async fn selected_fields_reject_invalid_json_dependencies() {
+    #[derive(Validate)]
+    struct Invoice {
+        amount: Json,
+        #[validate(required_without("amount"))]
+        reason: String,
+    }
+    let v = Validator::new();
+    for raw in ["1e400", "340282366920938463463374607431768211456"] {
+        let invoice = Invoice {
+            amount: serde_json::from_str(raw).unwrap(),
+            reason: String::new(),
+        };
+        for result in [
+            v.validate(&invoice).await,
+            v.partial(&invoice, ["reason"]).await,
+        ] {
+            assert!(matches!(result, Err(Error::InvalidData { .. })));
+        }
+    }
+}

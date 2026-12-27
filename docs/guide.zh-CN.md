@@ -259,13 +259,32 @@ struct Basket {
 }
 ```
 
-这是当前静态 `Value` 分派模型的明确边界，不使用运行时反射或隐藏回退。字段如果只使用 `dive(nested)`，则不受这个约束影响，集合元素只需要实现 `Validate`。
+`dive(nested)` 与外层 `required`、`omitempty`、`min`、`max`、`length`、`range` 组合时可以直接读取容器长度，元素只需派生 `Validate`。对于 `Option<Detail>`，`required_if` 在条件满足时要求提供子对象。条件不满足时，已提供的子对象仍会执行 `nested`。如需在条件不满足时跳过子对象，请用 `skip_unless`。
+
+```rust
+#[derive(Validate)]
+struct Detail {
+    #[validate(required)]
+    title: String,
+}
+
+#[derive(Validate)]
+struct Order {
+    enabled: bool,
+    #[validate(required_if(enabled = true), nested)]
+    detail: Option<Detail>,
+    #[validate(min = 1, dive(nested))]
+    items: Vec<Detail>,
+}
+```
 
 对于 JSON 这类类型确实由运行时数据决定的值，`Value::declared_kind()` 默认返回 `None`。静态自定义类型如果会放在 `Option` 或 `dive(...)` 中，应返回自己的声明类型；这样即使当前值是 `None` 或集合为空，参数预检仍然能按正确类型执行。
 
 ## 跨字段校验
 
 当一个字段需要和同级字段或向下嵌套字段比较时，使用 `*_field` 规则。
+
+选中规则引用的 JSON 数字超出支持范围时，返回 `Error::InvalidData`。例如 `reason` 声明了 `required_without("amount")`，即使只执行 `partial(&invoice, ["reason"])`，也会检查 `amount` 的数值范围。无关字段不受影响。
 
 ```rust
 use halo::validator::prelude::*;

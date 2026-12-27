@@ -26,6 +26,7 @@ pub(super) struct Scope<'a> {
 #[derive(Clone)]
 pub(crate) struct Group {
     pub(super) steps: Vec<Step>,
+    pub(super) targets: Box<[String]>,
     pub(super) prepared: Option<OnceLock<Kind>>,
 }
 
@@ -85,6 +86,7 @@ impl Group {
         });
         Self {
             steps,
+            targets: Box::default(),
             prepared: reusable.then(OnceLock::new),
         }
     }

@@ -73,7 +73,8 @@ derive 在执行前准备规则。`dive` 直接作用于元素的规则在循环
 - 参数化 `unique` 支持 Vec、数组、切片引用和 Schema object arrays 的单字段、复合字段及嵌套元素路径；不支持 Map、原生 direct value，也不能写在 `dive(...)` 内。
 - 嵌套字段目标只支持相对当前结构体向下解析；不支持父级/root、集合索引、Map key，也不支持条件规则路径。
 - derive 代码必须显式写出元素字段路径，运行时 alias 无法生成 Rust 字段访问；Schema 在运行时已有字段定义，因此 Schema alias 可以包含参数化 unique 表达式。
-- 原生集合使用 `dive(...)` 之外的通用规则时，元素或 Map value 类型必须实现 `Value`；纯 `dive(nested)` 只要求元素实现 `Validate`。
+- 派生宏优先沿用已有的 `Value` 实现。子结构只派生 `Validate` 时，`nested` 的存在性规则可读取子对象是否存在，搭配 `dive(...)` 的长度规则可读取容器长度。无参数 `unique` 等直接读取元素的规则仍需 `Value`。
+- 编译计划记录字段签名中声明的引用目标，包括别名和候选分支。每次执行都先检查当前输入的引用值，再复用参数预检结果或执行短路。
 - 原生时间校验只支持 `std::time::SystemTime`；不内置 `Duration`、`chrono`、`time` crate 值。
 - 暂不内置 `country_code` 以及相关国家代码 alias。
 - 不内置 Web/RPC 框架集成；业务或外部 adapter 决定 locale 和响应格式。

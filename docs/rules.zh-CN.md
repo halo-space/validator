@@ -27,6 +27,10 @@
 
 `datetime` 的日期、时间和时区各分量均要求 ASCII 数字，正负号只能出现在时区偏移开头。
 
+### 单字符参数
+
+`containsrune` 和 `excludesrune` 的参数必须恰好是一个 Unicode 标量值。`好`、`🎯` 均合法。空串、`ab`、由 `e` 加 U+0301 组成的字符和多码点 emoji 会在预检时返回 `Error::InvalidRuleExpression`，即使前面有 `omitempty` 也一样。需要匹配一组字符时使用 `containsany` 或 `excludesall`。
+
 ### 格式校验边界
 
 - `datetime` 的第 60 秒仅在换算到 UTC 后对应已公布的正闰秒时有效。例如 `2016-12-31T23:59:60Z` 和 `2017-01-01T07:59:60+08:00` 表示同一时刻。内置日期表依据 [IERS 公告](https://hpiers.obspm.fr/iers/bul/bulc/Leap_Second.dat) 更新到第 72 期，不会在运行时联网。

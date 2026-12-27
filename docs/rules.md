@@ -50,6 +50,14 @@ The `omitempty` control accepts no parameters, including inside aliases and sche
 
 The `datetime` rule requires ASCII digits in each date, time and offset component. A sign is allowed only at the start of the offset.
 
+### Single-character parameters
+
+`containsrune` and `excludesrune` require exactly one Unicode scalar. Both
+`好` and `🎯` are valid. Empty strings, `ab`, a decomposed `e` followed by
+U+0301 and multi-scalar emoji produce `Error::InvalidRuleExpression` during
+preflight, even behind `omitempty`. Use `containsany` or `excludesall` for
+a set of characters.
+
 ### Format validation boundaries
 
 - `datetime` accepts second 60 only at a published positive leap second after applying the UTC offset. For example, `2016-12-31T23:59:60Z` and `2017-01-01T07:59:60+08:00` represent the same instant. The built-in table covers [IERS Bulletin C 72](https://hpiers.obspm.fr/iers/bul/bulc/Leap_Second.dat) and requires no network access.

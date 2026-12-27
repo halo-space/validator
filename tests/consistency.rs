@@ -300,3 +300,171 @@ async fn fieldexcludes_rejects_non_text_on_either_side_of_a_typed_rule() {
         }
     }
 }
+
+#[tokio::test]
+async fn invalid_json_dependencies_are_checked_on_every_selected_request() {
+    #[derive(Validate)]
+    struct Invoice {
+        amount: serde_json::Value,
+        #[validate(required)]
+        label: String,
+        #[validate(required_without("amount"))]
+        reason: String,
+        #[validate(required_with("label", "amount"))]
+        extra: String,
+        #[validate(ne_field = "amount")]
+        other: i64,
+        #[validate(omitempty, required_without("amount"))]
+        optional: String,
+        #[validate(required_if(amount = 1))]
+        note: String,
+    }
+    let v = Validator::new();
+    let mut row = Invoice {
+        amount: json!(1),
+        label: "ok".into(),
+        reason: String::new(),
+        extra: "ok".into(),
+        other: 2,
+        optional: String::new(),
+        note: "ok".into(),
+    };
+    v.validate(&row).await.unwrap();
+    for raw in ["1e400", "340282366920938463463374607431768211456"] {
+        row.amount = serde_json::from_str(raw).unwrap();
+        assert!(matches!(
+            v.validate(&row).await,
+            Err(Error::InvalidData { .. })
+        ));
+        for name in ["reason", "extra", "other", "optional", "note"] {
+            let result = v.partial(&row, [name]).await;
+            assert!(
+                matches!(result, Err(Error::InvalidData { .. })),
+                "{name}: {result:?}"
+            );
+        }
+        v.partial(&row, ["label"]).await.unwrap();
+    }
+    row.amount = json!(1);
+    v.validate(&row).await.unwrap();
+}
+
+#[tokio::test]
+async fn rune_rules_require_one_unicode_scalar_during_preflight() {
+    #[derive(Validate)]
+    struct Input {
+        #[validate(omitempty, containsrune(value = "ab"))]
+        text: String,
+    }
+    let v = Validator::new();
+    assert!(matches!(
+        v.validate(&Input {
+            text: String::new()
+        })
+        .await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    for name in ["containsrune", "excludesrune"] {
+        for arg in ["", "ab", "好啊", "e\u{301}", "👩‍💻"] {
+            let expr = format!("{name}='{arg}'");
+            assert!(
+                matches!(
+                    v.compile::<String>(&expr),
+                    Err(Error::InvalidRuleExpression { .. })
+                ),
+                "{expr}"
+            );
+            let alias = Validator::new().alias("symbol", &expr).unwrap();
+            assert!(matches!(
+                alias.value(&"", "omitempty,required|symbol").await,
+                Err(Error::InvalidRuleExpression { .. })
+            ));
+            let schema = Schema::from_json(
+                json!({"fields":{"text":{"type":"string", "rules":expr}}}).to_string(),
+            )
+            .unwrap();
+            assert!(matches!(
+                Validator::with_schema(schema).prepare(),
+                Err(Error::InvalidRuleExpression { .. })
+            ));
+        }
+    }
+    for ch in ["好", "🎯", "é", "\u{301}"] {
+        v.value(&ch, format!("containsrune='{ch}'")).await.unwrap();
+        v.value(&"abc", format!("excludesrune='{ch}'"))
+            .await
+            .unwrap();
+    }
+    v.value(&"a", "containsany=ab,excludesall=cd")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn nested_dependencies_and_extensions_validate_before_shortcuts() {
+    struct Accept;
+    impl Rule for Accept {
+        fn signature(&self) -> Signature {
+            Signature::field("compare")
+        }
+        async fn check(&self, _: &Field<'_>) -> Result<bool, Error> {
+            Ok(true)
+        }
+    }
+    struct Meta {
+        amount: Option<serde_json::Value>,
+    }
+    #[derive(Validate)]
+    struct Row {
+        meta: Option<Meta>,
+        #[validate(ne_field = "meta.amount")]
+        other: i64,
+        #[validate(field(name = "accept", target = "meta.amount"))]
+        name: String,
+    }
+    for fast in [false, true] {
+        let v = Validator::from(Config::new().fail_fast(fast))
+            .rule("accept", Accept)
+            .unwrap();
+        let mut row = Row {
+            meta: None,
+            other: 7,
+            name: String::new(),
+        };
+        v.partial(&row, ["name"]).await.unwrap();
+        row.meta = Some(Meta {
+            amount: Some(json!(2)),
+        });
+        v.validate(&row).await.unwrap();
+        row.meta = Some(Meta {
+            amount: Some(serde_json::from_str("1e400").unwrap()),
+        });
+        for field in ["other", "name"] {
+            assert!(matches!(
+                v.partial(&row, [field]).await,
+                Err(Error::InvalidData { .. })
+            ));
+        }
+        let schema = Schema::from_json(
+            json!({"fields":{
+                "a":{"type":"string", "rules":"omitempty,required|policy,required"},
+                "z":{}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let bound = Validator::with_schema(Config::new().fail_fast(fast).bind(schema))
+            .alias("policy", "required_without=z")
+            .unwrap();
+        bound.prepare().unwrap();
+        let data = serde_json::from_str(r#"{"a":"","z":1e400}"#).unwrap();
+        assert!(matches!(
+            bound.check_map(&data).await,
+            Err(Error::InvalidData { .. })
+        ));
+        assert!(matches!(
+            bound.check_serde(&data).await,
+            Err(Error::InvalidData { .. })
+        ));
+    }
+}

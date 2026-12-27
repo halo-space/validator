@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::ident::{canonical, member_name};
 use super::model::{RuleAttr, Targets};
 
-fn exposes_value_access(rules: &[RuleAttr]) -> bool {
+pub(super) fn exposes_value_access(rules: &[RuleAttr]) -> bool {
     let has_nested = rules.iter().any(|rule| matches!(rule, RuleAttr::Nested));
 
     rules.iter().any(|rule| match rule {
@@ -18,15 +18,10 @@ fn exposes_value_access(rules: &[RuleAttr]) -> bool {
 
 pub(super) fn collect_access(
     rules: &[RuleAttr],
-    current: &syn::Ident,
     field_members: &BTreeMap<String, syn::Ident>,
     access_fields: &mut BTreeSet<String>,
     access_paths: &mut BTreeMap<String, Vec<syn::Ident>>,
 ) -> syn::Result<()> {
-    if exposes_value_access(rules) {
-        access_fields.insert(canonical(current));
-    }
-
     let add_sibling = |fields: &mut BTreeSet<String>, name: &str, target: &str| {
         if !field_members.contains_key(target) {
             return Err(syn::Error::new(

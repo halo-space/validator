@@ -1,3 +1,5 @@
+mod shape;
+
 use proc_macro2::TokenStream;
 use quote::format_ident;
 use syn::Type;
@@ -19,14 +21,13 @@ pub(super) fn build_checks(
     spec_index: &mut usize,
     crate_path: &TokenStream,
 ) -> syn::Result<GeneratedChecks> {
-    let Target {
-        value,
-        execute: target,
-        preflight: preflight_target,
-        ty: value_type,
-        type_only,
-    } = input;
+    let value = &input.value;
+    let target = &input.execute;
+    let preflight_target = &input.preflight;
+    let value_type = input.ty;
+    let type_only = input.type_only;
     let has_nested = rules.iter().any(|rule| matches!(rule, RuleAttr::Nested));
+    let container = shape::container(value_type, &rules, crate_path);
     let is_option = is_option(value_type);
     let is_nested_option = has_nested && is_option;
     let mut checks = GeneratedChecks::default();
@@ -72,11 +73,23 @@ pub(super) fn build_checks(
                     _ => Vec::new(),
                 };
                 let spec = next_ident("spec", spec_index);
-                let validate =
-                    build_preflight(value_type, type_only, &preflight_target, &value, &spec);
-                if type_only {
-                    item_specs.push(spec.clone());
-                }
+                let (value, validate) = if let Some((view, sample)) =
+                    shape::inputs(&rule, has_nested, container.as_ref(), &input, crate_path)
+                {
+                    checks
+                        .preflight
+                        .push(quote!(use #crate_path::__private::Inspect as _;));
+                    let validate =
+                        build_preflight(value_type, false, preflight_target, &sample, &spec);
+                    (view, validate)
+                } else {
+                    if type_only {
+                        item_specs.push(spec.clone());
+                    }
+                    let validate =
+                        build_preflight(value_type, type_only, preflight_target, value, &spec);
+                    (value.clone(), validate)
+                };
                 let raw = literal_spec(crate_path, name, quote!(#(#inserts)*));
                 checks.preflight.push(quote! {
                     let #spec = #raw;
@@ -184,6 +197,12 @@ pub(super) fn build_checks(
                             skip_rest = true;
                         }
                     });
+                } else if container.is_some() {
+                    checks.execute.push(quote! {
+                        if !skip_rest && (#value).is_empty() {
+                            skip_rest = true;
+                        }
+                    });
                 } else if !has_nested {
                     checks.execute.push(quote! {
                         if !skip_rest && validator.__skip_empty(#value) {
@@ -244,7 +263,7 @@ pub(super) fn build_checks(
                     checks.execute.push(collection(
                         crate_path,
                         nested,
-                        &value,
+                        value,
                         quote! {
                             let mut path = #crate_path::__private::Path::default();
                             for (index, item) in context.items((#target).field_name(), &(#value)[..]) {
@@ -307,7 +326,7 @@ pub(super) fn build_checks(
                     checks.execute.push(collection(
                         crate_path,
                         nested,
-                        &value,
+                        value,
                         quote! {
                             let mut path = #crate_path::__private::Path::default();
                             use #crate_path::__private::Select as _;

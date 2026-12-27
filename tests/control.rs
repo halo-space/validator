@@ -272,3 +272,209 @@ async fn null_and_presence_checks_remain_valid_for_non_comparable_types() {
         assert_eq!(errors[0].rule(), rule);
     }
 }
+
+#[derive(Validate)]
+struct Detail {
+    #[validate(required)]
+    title: String,
+}
+
+#[tokio::test]
+async fn presence_conditions_can_guard_nested_structs_without_value() {
+    #[derive(Validate)]
+    struct Record {
+        enabled: bool,
+        #[validate(required_if(enabled = true), nested)]
+        detail: Option<Detail>,
+        #[validate(skip_unless(enabled = true), nested)]
+        gated: Option<Detail>,
+        #[validate(excluded_if(enabled = false), nested)]
+        extra: Option<Detail>,
+        #[validate(required_with("enabled"), nested)]
+        required: Option<Detail>,
+    }
+    let v = Validator::new();
+    let mut record = Record {
+        enabled: true,
+        detail: None,
+        gated: None,
+        extra: None,
+        required: None,
+    };
+    let failures = |error: Error| {
+        error
+            .fields()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f.namespace().as_str().to_owned(),
+                    f.rule().to_owned(),
+                    f.kind(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        failures(v.validate(&record).await.unwrap_err()),
+        [
+            ("Record.detail".into(), "required_if".into(), Kind::Option),
+            ("Record.gated".into(), "skip_unless".into(), Kind::Option),
+            (
+                "Record.required".into(),
+                "required_with".into(),
+                Kind::Option
+            ),
+        ]
+    );
+    record.enabled = false;
+    record.gated = Some(Detail {
+        title: String::new(),
+    });
+    record.extra = Some(Detail { title: "ok".into() });
+    record.required = Some(Detail { title: "ok".into() });
+    v.partial(&record, ["gated", "detail"]).await.unwrap();
+    assert_eq!(
+        failures(v.validate(&record).await.unwrap_err()),
+        [("Record.extra".into(), "excluded_if".into(), Kind::Other)]
+    );
+    record.enabled = true;
+    record.detail = Some(Detail {
+        title: String::new(),
+    });
+    assert_eq!(
+        failures(v.validate(&record).await.unwrap_err()),
+        [
+            (
+                "Record.detail.title".into(),
+                "required".into(),
+                Kind::String
+            ),
+            ("Record.gated.title".into(), "required".into(), Kind::String)
+        ]
+    );
+    v.partial(&record, ["gated.title"]).await.unwrap_err();
+}
+
+#[tokio::test]
+async fn container_constraints_do_not_require_value_on_nested_elements() {
+    use std::collections::{BTreeMap, HashMap};
+    #[derive(Validate)]
+    struct Form<'a> {
+        #[validate(min = 1, dive(nested))]
+        entries: Vec<Detail>,
+        #[validate(length(exact = 2), dive(nested))]
+        array: [Detail; 1],
+        #[validate(range(min = 1, max = 2), dive(nested))]
+        slice: &'a [Detail],
+        #[validate(required, dive(keys(required), values(nested)))]
+        indexed: HashMap<String, Detail>,
+        #[validate(omitempty, max = 1, dive(keys(required), values(nested)))]
+        optional: BTreeMap<String, Detail>,
+        #[validate(dive(min = 1, dive(nested)))]
+        groups: Vec<Vec<Detail>>,
+    }
+    let v = Validator::new();
+    let mut form = Form {
+        entries: vec![],
+        array: [Detail { title: "ok".into() }],
+        slice: &[],
+        indexed: HashMap::new(),
+        optional: BTreeMap::new(),
+        groups: vec![vec![]],
+    };
+    let error = v.validate(&form).await.unwrap_err();
+    let rules = error
+        .fields()
+        .unwrap()
+        .iter()
+        .map(|f| (f.rule(), f.kind()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rules,
+        [
+            ("min", Kind::Vec),
+            ("length", Kind::Array),
+            ("range", Kind::Slice),
+            ("required", Kind::Map),
+            ("min", Kind::Vec)
+        ]
+    );
+    form.entries.push(Detail {
+        title: String::new(),
+    });
+    let error = v.partial(&form, ["entries[0].title"]).await.unwrap_err();
+    assert_eq!(
+        error.fields().unwrap()[0].namespace().as_str(),
+        "Form.entries[0].title"
+    );
+    form.entries[0].title = "ok".into();
+    v.partial(&form, ["entries"]).await.unwrap();
+}
+
+#[tokio::test]
+async fn nested_adapters_prefer_existing_value_and_keep_siblings_visible() {
+    #[derive(Validate)]
+    struct Existing {
+        visible: bool,
+    }
+    impl Value for Existing {
+        fn kind(&self) -> Kind {
+            Kind::Bool
+        }
+        fn required(&self) -> bool {
+            self.visible
+        }
+        fn boolean(&self) -> Option<bool> {
+            Some(self.visible)
+        }
+    }
+    struct Observe;
+    impl Rule for Observe {
+        async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+            Ok(field.sibling("detail").and_then(Value::boolean) == Some(false))
+        }
+    }
+    #[derive(Validate)]
+    struct Form {
+        enabled: bool,
+        #[validate(required_if(enabled = true), nested)]
+        detail: Existing,
+        #[validate(observe)]
+        note: String,
+    }
+    let v = Validator::new().rule("observe", Observe).unwrap();
+    let form = Form {
+        enabled: true,
+        detail: Existing { visible: false },
+        note: String::new(),
+    };
+    let err = v.validate(&form).await.unwrap_err();
+    let fields = err.fields().unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(
+        (fields[0].rule(), fields[0].kind()),
+        ("required_if", Kind::Bool)
+    );
+}
+
+#[tokio::test]
+async fn empty_nested_containers_still_preflight_size_parameters() {
+    #[derive(Validate)]
+    struct Form {
+        #[validate(omitempty, min = "oops", dive(nested))]
+        entries: Vec<Detail>,
+        #[validate(dive(range(min = 2, max = 1), dive(nested)))]
+        groups: Vec<Vec<Detail>>,
+    }
+    let form = Form {
+        entries: vec![],
+        groups: vec![],
+    };
+    for field in ["entries", "groups"] {
+        assert!(matches!(
+            Validator::new().partial(&form, [field]).await,
+            Err(Error::InvalidRuleExpression { .. })
+        ));
+    }
+}

@@ -20,12 +20,18 @@ type Inspect<'a> = dyn FnMut(&str, &Signature, &Params, bool) -> Result<(), Erro
 struct Expansion<'a> {
     inspect: Option<&'a mut Inspect<'a>>,
     stack: Vec<String>,
+    targets: Vec<String>,
     memo: HashMap<String, Compiled>,
     checks: usize,
     depth: usize,
 }
 
 impl Expansion<'_> {
+    fn finish(self, mut group: Group) -> Group {
+        group.targets = self.targets.into_boxed_slice();
+        group
+    }
+
     fn charge(&mut self, name: &str, checks: usize, depth: usize) -> Result<(), Error> {
         self.checks += checks;
         self.depth = self.depth.max(depth);
@@ -99,7 +105,8 @@ impl Group {
             inspect: Some(&mut inspect),
             ..Expansion::default()
         };
-        Self::build(exprs, registry, mode, &mut expansion)
+        let group = Self::build(exprs, registry, mode, &mut expansion)?;
+        Ok(expansion.finish(group))
     }
 
     pub(crate) fn compile_spec(
@@ -112,16 +119,11 @@ impl Group {
         } else {
             Mode::Fields
         };
-        let check = Self::build_check(
-            spec.name(),
-            spec.params(),
-            registry,
-            mode,
-            &mut Expansion::default(),
-        )?;
+        let mut expansion = Expansion::default();
+        let check = Self::build_check(spec.name(), spec.params(), registry, mode, &mut expansion)?;
         let mut steps = Vec::with_capacity(1);
         Self::append(&mut steps, check);
-        Ok(Self::new(steps))
+        Ok(expansion.finish(Self::new(steps)))
     }
 
     fn append(steps: &mut Vec<Step>, check: Check) {
@@ -202,10 +204,19 @@ impl Group {
                 if let Some(inspect) = &mut aliases.inspect {
                     inspect(name, &signature, &params, *extension)?;
                 }
-                if signature.requires_fields() && !mode.fields() {
-                    return Err(Error::MissingFieldContext {
-                        name: name.to_owned(),
-                    });
+                if signature.requires_fields() {
+                    if !mode.fields() {
+                        return Err(Error::MissingFieldContext {
+                            name: name.to_owned(),
+                        });
+                    }
+                    // Keep dependencies from every alias and alternative on the root plan.
+                    aliases.targets.extend(
+                        signature
+                            .field_targets(&params)
+                            .into_iter()
+                            .map(str::to_owned),
+                    );
                 }
                 if signature.requires_items(&params) && !mode.items() {
                     return Err(Error::MissingFieldContext {

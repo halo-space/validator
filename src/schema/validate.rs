@@ -70,6 +70,7 @@ impl<'a> Frame<'a> {
             };
             let children = raw.zip(field.children.declared());
             if !field.group.is_empty() {
+                field.group.check_inputs(access)?;
                 // Compilation only sees Kind::Option for untyped inputs.
                 // Check the complete group before an alias or control rule
                 // can short-circuit validation of this particular row.

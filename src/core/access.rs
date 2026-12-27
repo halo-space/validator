@@ -1,5 +1,8 @@
 #![allow(missing_docs)]
 
+mod shape;
+pub use shape::{Inspect, Shape};
+
 use super::{Error, Kind, Value};
 
 pub struct FieldRef<'a> {
