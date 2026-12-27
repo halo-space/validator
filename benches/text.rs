@@ -44,6 +44,17 @@ async fn main() {
         )
         .await;
     }
+    let large = "a".repeat(1 << 20);
+    let min = v.compile::<String>("min=3").unwrap();
+    measure("ascii/min/1MiB", &[min], &large, 1000).await;
+    let exact = v.compile::<String>("length(exact=262144)").unwrap();
+    measure(
+        "unicode/exact/262144",
+        &[exact],
+        &"汉😀".repeat(131072),
+        300,
+    )
+    .await;
     for n in [8, 262144] {
         let text = "测".repeat(n);
         for (label, rule) in [

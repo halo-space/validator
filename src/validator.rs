@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::core::{CAPACITY, Cache, Context, Expr, Group, Paths, Registry};
-use crate::schema::Tree;
+use crate::schema::{Input, Tree};
 use crate::traits::Selective;
 
 mod cache;
@@ -365,7 +365,7 @@ impl Validator {
     /// Validates a JSON object against the configured schema.
     pub async fn check_map(&self, value: &serde_json::Value) -> Result<(), Error> {
         let tree = self.schema_tree()?;
-        self.validate_data(&tree, value).await
+        self.validate_data(&tree, &Input::Map(value)).await
     }
 
     /// Validates a serializable value against the configured schema.
@@ -384,7 +384,7 @@ impl Validator {
         self.validate_data(&tree, &data).await
     }
 
-    async fn validate_data(&self, tree: &Tree, value: &serde_json::Value) -> Result<(), Error> {
+    async fn validate_data(&self, tree: &Tree, value: &Input<'_>) -> Result<(), Error> {
         let mut errors = Vec::new();
         let context = self.__context();
         tree.validate(&context, &mut errors, value).await?;

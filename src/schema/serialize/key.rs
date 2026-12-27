@@ -46,15 +46,24 @@ impl Serializer for Key {
         SerializeStructVariant => serialize_struct_variant(&'static str, u32, &'static str, usize),
     }
 
+    #[inline]
     fn serialize_f32(self, value: f32) -> Result<String> {
+        if !value.is_finite() {
+            return Err(Error::custom("non-finite f32"));
+        }
         super::decimal(value, &mut [0; super::DECIMAL]).map(str::to_owned)
     }
 
+    #[inline]
     fn serialize_f64(self, value: f64) -> Result<String> {
         if !value.is_finite() {
             return Err(Error::custom("non-finite f64"));
         }
-        serde_json::to_string(&value)
+        // Write directly into the final key. Reserve space for 17 significant
+        // digits, a sign, a decimal point and a signed exponent.
+        let mut key = Vec::with_capacity(24);
+        serde_json::to_writer(&mut key, &value)?;
+        String::from_utf8(key).map_err(Error::custom)
     }
 
     fn serialize_unit_variant(

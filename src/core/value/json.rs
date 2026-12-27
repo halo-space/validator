@@ -87,6 +87,15 @@ impl Value for JsonValue {
         }
     }
 
+    fn __length_in(&self, min: i128, max: i128) -> bool {
+        match self {
+            JsonValue::String(text) => text.__length_in(min, max),
+            _ => self
+                .len()
+                .is_some_and(|n| (min..=max).contains(&(n as i128))),
+        }
+    }
+
     fn int(&self) -> Option<i128> {
         self.as_number()?.as_i128()
     }

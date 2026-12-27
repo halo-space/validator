@@ -197,6 +197,13 @@ Duplicate keys, depth, finite floats, number ranges and embedded raw JSON
 are checked before any rule runs. A stored map key belongs to the output
 object. Only omitted keys need separate duplicate tracking.
 
+The compiler distinguishes complete values, selected fields and array counts.
+Only declared arrays without child fields can use counts. The serializer
+visits each item and ignores length hints for counting. The private count
+representation preserves array type and emptiness. Validation reads it only
+inside projected subtrees. A fully retained parent and every `check_map`
+input use ordinary array lengths throughout their descendants.
+
 Nested projection preserves array positions and the declared paths used by
 keyed `unique`. Rules that inspect whole objects, such as `omitempty` or
 object length checks, retain those objects. After binding the entire scope, the compiler

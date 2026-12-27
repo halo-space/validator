@@ -36,10 +36,7 @@ pub(super) fn within(field: &Field<'_>) -> Result<bool, Error> {
         Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
             let min = signed_limit(field, "min")?;
             let max = signed_limit(field, "max")?;
-            Ok(field
-                .value()
-                .len()
-                .is_some_and(|n| (min..=max).contains(&(n as i128))))
+            Ok(field.value().__length_in(min, max))
         }
         _ => Ok(satisfies(field, "min", Relation::Gte)? && satisfies(field, "max", Relation::Lte)?),
     }
@@ -263,10 +260,14 @@ pub(super) fn satisfies(field: &Field<'_>, name: &str, relation: Relation) -> Re
     match field.value().kind() {
         Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
             let limit = signed_limit(field, name)?;
-            Ok(field
-                .value()
-                .len()
-                .is_some_and(|length| signed_satisfies(length as i128, limit, relation)))
+            let (min, max) = match relation {
+                Relation::Eq => (limit, limit),
+                Relation::Gt => (limit.saturating_add(1), i128::MAX),
+                Relation::Gte => (limit, i128::MAX),
+                Relation::Lt => (i128::MIN, limit.saturating_sub(1)),
+                Relation::Lte => (i128::MIN, limit),
+            };
+            Ok(field.value().__length_in(min, max))
         }
         Kind::Int(_) => {
             let limit = signed_limit(field, name)?;

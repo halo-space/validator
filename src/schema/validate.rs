@@ -7,7 +7,7 @@ use crate::target::FieldTarget;
 use crate::{Error, FieldError, Params, Value, field_error};
 
 use super::access::Row;
-use super::compile::Scope;
+use super::compile::{Projection, Scope};
 use super::items::Collection;
 use super::path::namespace;
 use super::{Fields, TYPE_FAILURE};
@@ -16,6 +16,7 @@ struct Child<'a> {
     name: &'a str,
     scope: &'a Scope,
     value: &'a JsonValue,
+    projected: bool,
 }
 
 // One reusable frame per active depth. A child borrows the input and
@@ -23,16 +24,18 @@ struct Child<'a> {
 struct Frame<'a> {
     row: Row<'a>,
     field: usize,
+    projected: bool,
     remaining: std::iter::Enumerate<std::slice::Iter<'a, JsonValue>>,
     parent: usize,
     base: usize,
 }
 
 impl<'a> Frame<'a> {
-    fn new(scope: &'a Scope) -> Self {
+    fn new(scope: &'a Scope, projected: bool) -> Self {
         Self {
             row: Row::new(scope),
             field: 0,
+            projected,
             remaining: [].iter().enumerate(),
             parent: 0,
             base: 0,
@@ -60,6 +63,11 @@ impl<'a> Frame<'a> {
                 return Err(error);
             }
 
+            let value = if self.projected && field.projection == Projection::Count {
+                value.counted()
+            } else {
+                value
+            };
             let children = raw.zip(field.children.declared());
             if !field.group.is_empty() {
                 // Compilation only sees Kind::Option for untyped inputs.
@@ -91,7 +99,14 @@ impl<'a> Frame<'a> {
                     continue;
                 }
                 self.field += i + 1;
-                return Ok(Some(Child { name, scope, value }));
+                // A fully retained parent also retains every descendant.
+                let projected = self.projected && field.projection == Projection::Fields;
+                return Ok(Some(Child {
+                    name,
+                    scope,
+                    value,
+                    projected,
+                }));
             }
         }
         Ok(None)
@@ -111,6 +126,7 @@ impl<'a> Frame<'a> {
         path.push_str(child.name);
         self.base = path.len();
         self.field = 0;
+        self.projected = child.projected;
         self.row.reset(child.scope);
         match child.value {
             JsonValue::Array(values) => {
@@ -177,8 +193,9 @@ pub(super) async fn validate_fields<'a>(
     errors: &mut Vec<FieldError>,
     scope: &'a Scope,
     object: &'a serde_json::Map<String, JsonValue>,
+    projected: bool,
 ) -> Result<(), Error> {
-    let mut root = Frame::new(scope);
+    let mut root = Frame::new(scope, projected);
     root.row.load(object);
     let mut stack = Vec::<Frame<'a>>::new();
     let mut depth = 0;
@@ -191,7 +208,7 @@ pub(super) async fn validate_fields<'a>(
         };
         if let Some(next) = frame.validate_row(&path, context, errors).await? {
             if depth == stack.len() {
-                stack.push(Frame::new(next.scope));
+                stack.push(Frame::new(next.scope, next.projected));
             }
             if stack[depth].enter(next, &mut path, context, errors)? {
                 depth += 1;

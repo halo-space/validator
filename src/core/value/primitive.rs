@@ -42,6 +42,11 @@ impl<T: Value> Value for Option<T> {
         self.as_ref().and_then(Value::len)
     }
 
+    fn __length_in(&self, min: i128, max: i128) -> bool {
+        self.as_ref()
+            .is_some_and(|value| value.__length_in(min, max))
+    }
+
     fn int(&self) -> Option<i128> {
         self.as_ref().and_then(Value::int)
     }
@@ -75,6 +80,17 @@ impl<T: Value> Value for Option<T> {
     }
 }
 
+// Each Unicode scalar occupies 1..=4 bytes. Only count when the possible
+// lengths overlap a boundary. The standard count scans both bounds once.
+fn length_in(text: &str, min: i128, max: i128) -> bool {
+    let shortest = text.len().div_ceil(4) as i128;
+    let longest = text.len() as i128;
+    if longest < min || shortest > max {
+        return false;
+    }
+    (shortest >= min && longest <= max) || (min..=max).contains(&(text.chars().count() as i128))
+}
+
 impl Value for String {
     fn kind(&self) -> Kind {
         Kind::String
@@ -95,6 +111,10 @@ impl Value for String {
     fn len(&self) -> Option<usize> {
         Some(self.chars().count())
     }
+
+    fn __length_in(&self, min: i128, max: i128) -> bool {
+        length_in(self, min, max)
+    }
 }
 
 impl Value for str {
@@ -112,6 +132,10 @@ impl Value for str {
 
     fn len(&self) -> Option<usize> {
         Some(self.chars().count())
+    }
+
+    fn __length_in(&self, min: i128, max: i128) -> bool {
+        length_in(self, min, max)
     }
 }
 
@@ -134,6 +158,10 @@ impl Value for &str {
 
     fn len(&self) -> Option<usize> {
         Some(self.chars().count())
+    }
+
+    fn __length_in(&self, min: i128, max: i128) -> bool {
+        length_in(self, min, max)
     }
 }
 

@@ -153,6 +153,14 @@ pub trait Value: Sync {
         None
     }
 
+    // Built-in UTF-8 values can sometimes decide a bound without counting.
+    // Other adapters retain their own length semantics, even for Kind::String.
+    #[doc(hidden)]
+    fn __length_in(&self, min: i128, max: i128) -> bool {
+        self.len()
+            .is_some_and(|n| (min..=max).contains(&(n as i128)))
+    }
+
     /// Returns whether a length-bearing value is empty.
     fn is_empty(&self) -> Option<bool> {
         self.len().map(|len| len == 0)

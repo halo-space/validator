@@ -315,7 +315,29 @@ async fn serde_budgets() {
     struct Floats<T> {
         x: Vec<T>,
     }
-    let array = validator(json!({"x":{"type":"array","rules":"min=1"}}));
+    let counted = validator(json!({"x":{"type":"array","rules":"min=1"}}));
+    let tiny = counts(
+        &counted,
+        &Floats {
+            x: vec![1.25_f32; 8],
+        },
+    )
+    .await;
+    let large = counts(
+        &counted,
+        &Floats {
+            x: vec![1.25_f32; 100_000],
+        },
+    )
+    .await;
+    assert!(
+        large.0 <= tiny.0 + 1 && large.1 <= tiny.1 + 64,
+        "{tiny:?} -> {large:?}"
+    );
+    assert!(large.1 < 4096, "{large:?}");
+    // A dynamic field must still materialize its values. Keep measuring the
+    // decimal conversion cost independently from the count-only path.
+    let array = validator(json!({"x":{"rules":"min=1"}}));
     let narrow = counts(
         &array,
         &Floats {
@@ -337,6 +359,32 @@ async fn serde_budgets() {
         "f32={narrow:?} f64={wide:?}"
     );
 
+    struct Keys(bool);
+    impl serde::Serialize for Keys {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeMap;
+            let mut map = s.serialize_map(Some(4096))?;
+            for n in 0..4096 {
+                if self.0 {
+                    map.serialize_entry(&(n as f32 + 0.25), &true)?;
+                } else {
+                    map.serialize_entry(&(n as f64 + 0.25), &true)?;
+                }
+            }
+            map.end()
+        }
+    }
+    let ignored = validator(json!({}));
+    let narrow_keys = counts(&ignored, &Keys(true)).await;
+    let wide_keys = counts(&ignored, &Keys(false)).await;
+    // Both encoders allocate just the final key. f64 reserves 24 bytes
+    // per spelling instead of serde_json::to_string's 128-byte buffer.
+    assert!(
+        wide_keys.0 <= narrow_keys.0 + 1 && wide_keys.1 <= narrow_keys.1 + 4096 * 24,
+        "{narrow_keys:?} vs {wide_keys:?}"
+    );
+    assert!(wide_keys.1 < 400_000, "{wide_keys:?}");
+
     let simple = validator(json!({"name":{"type":"string","rules":"required"}}));
     let mut map = json!({"name":"halo"});
     for i in 0..4096 {
@@ -355,8 +403,7 @@ async fn serde_budgets() {
     let partial = validator(
         json!({"name":{"type":"string","rules":"required"},"rows":{"type":"array","fields":{"id":{"type":"uint","rules":"required"}}}}),
     );
-    let keep =
-        validator(json!({"name":{"type":"string"},"rows":{"type":"array","rules":"required"}}));
+    let keep = validator(json!({"name":{"type":"string"},"rows":{"rules":"required"}}));
     let extra = counts(&simple, &map).await;
     let unused = counts(&simple, &payload).await;
     let selected = counts(&partial, &payload).await;

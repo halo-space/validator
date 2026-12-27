@@ -1,4 +1,4 @@
-use super::serialize::Plan;
+use super::serialize::{Buffer, Plan};
 use crate::Value as _;
 use serde::de::{Deserialize, DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Deserializer, Map, Value};
@@ -132,14 +132,12 @@ impl<'de> Visitor<'de> for Strict<'_> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
-        let mut values = Vec::new();
+        let mut values = Buffer::new(self.plan, None);
         let item = self.plan.item();
         while let Some(value) = seq.next_element_seed(self.child(item))? {
-            if item.keep() {
-                values.push(value);
-            }
+            values.push(value);
         }
-        Ok(Value::Array(values))
+        Ok(values.finish())
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {

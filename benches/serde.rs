@@ -1,6 +1,6 @@
 //! End-to-end serialization and validation. Reuse the input and compiled schema.
 use halo::validator::prelude::*;
-use serde::Serialize;
+use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::json;
 use std::{hint::black_box, time::Instant};
 
@@ -15,6 +15,18 @@ struct Row {
     id: u32,
     text: String,
     enabled: bool,
+}
+
+struct Keys;
+
+impl Serialize for Keys {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(10_000))?;
+        for i in 0..10_000 {
+            map.serialize_entry(&(f64::from(i) + 0.25), &1)?;
+        }
+        map.end()
+    }
 }
 
 async fn measure<T: Serialize + Sync>(case: &str, value: &T, schema: &Validator, calls: u32) {
@@ -38,13 +50,13 @@ fn validator(fields: serde_json::Value) -> Validator {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     #[derive(Serialize)]
-    struct Floats<T> {
-        x: Vec<T>,
+    struct Data<T> {
+        x: T,
     }
     let array = validator(json!({"x":{"type":"array","rules":"min=1"}}));
     measure(
         "array/f32",
-        &Floats {
+        &Data {
             x: vec![1.25_f32; 100_000],
         },
         &array,
@@ -53,13 +65,26 @@ async fn main() {
     .await;
     measure(
         "array/f64",
-        &Floats {
+        &Data {
             x: vec![1.25_f64; 100_000],
         },
         &array,
         16,
     )
     .await;
+
+    let dynamic = validator(json!({"x":{"rules":"min=1"}}));
+    measure(
+        "array/f32/dynamic",
+        &Data {
+            x: vec![1.25_f32; 100_000],
+        },
+        &dynamic,
+        16,
+    )
+    .await;
+    let keyed = validator(json!({"x":{"type":"object","rules":"min=1"}}));
+    measure("map/f64/10000", &Data { x: Keys }, &keyed, 32).await;
 
     let simple = validator(json!({"name":{"type":"string","rules":"required"}}));
     let mut map = json!({"name":"halo"});

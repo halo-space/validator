@@ -397,7 +397,7 @@ async fn main() -> Result<(), Error> {
 
 从 `0.5.20` 起，`Config::cache(capacity)` 也设置正则缓存容量。频繁使用同一条正则时可保留 `compile::<String>()` 返回的计划。即使该模式已被缓存淘汰，执行已有计划也无需重新编译。`cache(0)` 关闭跨绑定复用，反复调用 `value` 会重新编译正则。大量动态模式应限制长期持有的计划数量。
 
-`length(min=2,max=20)` 和 `range(min=2,max=20)` 在检查字符串时只统计一次 Unicode 标量值。单独写成 `min=2,max=20` 仍会执行两条独立规则。`containsany` 和 `excludesall` 按单个 Unicode 标量值精确匹配，保留大小写和组合字符的区别。
+字符串长度按 Unicode 标量值计算。每个标量占 1 至 4 个 UTF-8 字节，内置字符串可据此提前判断长度是否满足条件。边界不确定时，`length(min=2,max=20)` 和 `range(min=2,max=20)` 最多扫描一次字符串。自定义 `Value` 继续使用自己的 `len()`。单独写成 `min=2,max=20` 仍会执行两条独立规则。`containsany` 和 `excludesall` 按单个 Unicode 标量值精确匹配，保留大小写和组合字符的区别。
 
 `lowercase` 和 `uppercase` 直接扫描非空 ASCII 字符串。`eq_ignore_case` 和 `ne_ignore_case` 在两侧都是 ASCII 时直接比较，遇到非 ASCII 字符时按整串 Unicode 小写形式比较。复用校验计划时只缓存固定参数的小写形式，不保存请求值。错误信息中的参数保留原始拼写。
 
@@ -420,6 +420,8 @@ async fn main() -> Result<(), Error> {
 ```
 
 根节点为第 0 层。每进入一个嵌套结构体或 Schema 子对象增加一层，集合中的对象也只增加一层。兄弟节点互不影响。`Config::depth(8)` 允许进入 8 层，默认值和硬上限均为 32，设置为 0 只允许根作用域。结构体校验遇到超限子节点返回 `Error::InvalidData`，缺失或未选中的子节点不占层数。Schema 会在编译时检查所有声明的子作用域，包括空的 `fields`，超限返回 `Error::InvalidSchema`。
+
+从 `0.5.27` 起，像 `{"type":"array","rules":"min=1"}` 这样只读长度的字段可以在 `check_serde` 中逐项检查并计数，省去完整 JSON 数组的存储。不要为了提速删掉业务需要的 `fields` 或 `unique`。同级引用、扩展规则和需要读取元素的校验会自动保留所需数据。`f32` 和 `f64` Map 键均沿用 `serde_json` 的十进制拼写。
 
 `check_serde` 需要先序列化输入。为防止极深的输入在校验前耗尽栈，序列化适配器另设 128 层调用上限，计入容器、可选值等包装层。仅在适配器接收到序列化调用时计数，自定义实现内部的递归由实现者负责。
 

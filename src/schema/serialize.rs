@@ -8,9 +8,10 @@ mod sequence;
 use serde::ser::{Error as _, Serialize, Serializer};
 use serde_json::{Error, Result, Value, value::Serializer as Json};
 
-use super::compile::Scope;
+use super::compile::{Projection, Scope};
 use object::{Object, Record};
 use sequence::Sequence;
+pub(super) use sequence::{Buffer, count};
 
 // Count wrapper and container calls separately from logical schema scopes.
 const MAX_FRAMES: usize = 128;
@@ -28,6 +29,7 @@ pub(super) enum Plan<'a> {
     Full,
     Object(&'a Scope),
     Array(&'a Scope),
+    Count,
     Discard,
 }
 
@@ -38,8 +40,10 @@ impl<'a> Plan<'a> {
 
     #[inline(always)]
     pub(super) fn field(self, key: &str) -> Self {
-        let Self::Object(scope) = self else {
-            return self;
+        let scope = match self {
+            Self::Object(scope) => scope,
+            Self::Count => return Self::Discard,
+            _ => return self,
         };
         // Most rows have a handful of fields. Equality can reject different
         // lengths immediately, without ordering each pair of names.
@@ -55,21 +59,24 @@ impl<'a> Plan<'a> {
         let Some((_, node)) = found else {
             return Self::Discard;
         };
-        if node.project
-            && let Some(children) = node.children.declared()
-        {
-            if node.ty == Some(super::Type::Array) {
-                return Self::Array(children);
+        match node.projection {
+            Projection::Count => Self::Count,
+            Projection::Full => Self::Full,
+            Projection::Fields => {
+                let children = node.children.declared().expect("compiled child fields");
+                if node.ty == Some(super::Type::Array) {
+                    Self::Array(children)
+                } else {
+                    Self::Object(children)
+                }
             }
-            return Self::Object(children);
         }
-        Self::Full
     }
 
     pub(super) fn item(self) -> Self {
         match self {
             Self::Array(scope) => Self::Object(scope),
-            Self::Discard => Self::Discard,
+            Self::Count | Self::Discard => Self::Discard,
             _ => Self::Full,
         }
     }
@@ -94,10 +101,8 @@ fn next(depth: usize) -> Result<usize> {
 // the sign, decimal point, leading zeros and exponent in the JSON form.
 const DECIMAL: usize = 32;
 
+#[inline]
 fn decimal(value: f32, buffer: &mut [u8; DECIMAL]) -> Result<&str> {
-    if !value.is_finite() {
-        return Err(Error::custom("non-finite f32"));
-    }
     // Display can round decimal ties differently. Preserve the JSON encoder's
     // original f32 spelling, including its exponent thresholds for map keys.
     let mut rest = &mut buffer[..];
@@ -153,9 +158,17 @@ impl<'a> Serializer for Output<'a> {
     type SerializeStructVariant = Record<'a>;
 
     scalar! {
-        serialize_bool(bool), serialize_char(char), serialize_str(&str), serialize_bytes(&[u8]),
+        serialize_bool(bool), serialize_char(char), serialize_str(&str),
         serialize_i8(i8), serialize_i16(i16), serialize_i32(i32), serialize_i64(i64),
         serialize_u8(u8), serialize_u16(u16), serialize_u32(u32), serialize_u64(u64),
+    }
+
+    fn serialize_bytes(self, value: &[u8]) -> Result<Value> {
+        match self.plan {
+            Plan::Count => Ok(Buffer::Count(value.len()).finish()),
+            Plan::Discard => Ok(Value::Null),
+            _ => Json.serialize_bytes(value),
+        }
     }
 
     // Delegate range checks to serde_json even for discarded values. Its
@@ -167,7 +180,10 @@ impl<'a> Serializer for Output<'a> {
         Json.serialize_u128(value)
     }
     fn serialize_f32(self, value: f32) -> Result<Value> {
-        if !self.plan.keep() && value.is_finite() {
+        if !value.is_finite() {
+            return Err(Error::custom("non-finite f32"));
+        }
+        if !self.plan.keep() {
             return Ok(Value::Null);
         }
         // Use the same correctly rounded conversion as f64 rule parameters.

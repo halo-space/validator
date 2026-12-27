@@ -9,11 +9,23 @@ use super::Type;
 pub(super) struct Field<'a> {
     value: Option<&'a JsonValue>,
     ty: Option<Type>,
+    counted: bool,
 }
 
 impl<'a> Field<'a> {
     pub(super) fn new(value: Option<&'a JsonValue>, ty: Option<Type>) -> Self {
-        Self { value, ty }
+        Self {
+            value,
+            ty,
+            counted: false,
+        }
+    }
+
+    pub(super) fn counted(self) -> Self {
+        Self {
+            counted: true,
+            ..self
+        }
     }
 
     pub(super) fn raw(&self) -> Option<&'a JsonValue> {
@@ -54,7 +66,19 @@ impl CoreValue for Field<'_> {
     }
 
     fn len(&self) -> Option<usize> {
+        if self.counted {
+            return super::serialize::count(self.value?);
+        }
         self.value.and_then(CoreValue::len)
+    }
+
+    fn __length_in(&self, min: i128, max: i128) -> bool {
+        if self.counted {
+            return self
+                .len()
+                .is_some_and(|n| (min..=max).contains(&(n as i128)));
+        }
+        self.value.is_some_and(|value| value.__length_in(min, max))
     }
 
     fn int(&self) -> Option<i128> {
@@ -82,6 +106,9 @@ impl CoreValue for Field<'_> {
     }
 
     fn array_items(&self) -> Option<Box<dyn Iterator<Item = &dyn CoreValue> + '_>> {
+        if self.counted {
+            return None;
+        }
         self.value.and_then(CoreValue::array_items)
     }
 

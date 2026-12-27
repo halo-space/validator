@@ -83,12 +83,11 @@ async fn json_f32_value_uses_the_wire_decimal_for_comparisons() {
     v.check_serde(&input).await.unwrap();
 }
 
-#[tokio::test]
-async fn json_f32_keys_match_wire_names_and_detect_duplicates() {
+async fn check_float_keys<T: serde::Serialize + Copy + Sync>(numbers: &[T], invalid: &[T]) {
     use serde::ser::{Serialize, SerializeMap, Serializer};
 
-    struct Pair(f32, Option<String>);
-    impl Serialize for Pair {
+    struct Pair<T>(T, Option<String>);
+    impl<T: Serialize> Serialize for Pair<T> {
         fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             let mut map = serializer.serialize_map(None)?;
             map.serialize_entry(&self.0, &true)?;
@@ -99,16 +98,14 @@ async fn json_f32_keys_match_wire_names_and_detect_duplicates() {
         }
     }
 
-    for n in [
-        1e-6_f32,
-        1e13,
-        -0.0,
-        DECIMAL_TIE,
-        f32::from_bits(1),
-        f32::MIN,
-        f32::MIN_POSITIVE,
-        f32::MAX,
-    ] {
+    let empty = Validator::with_schema(Schema::from_json(r#"{"fields":{}}"#).unwrap());
+    for &n in invalid {
+        assert!(matches!(
+            empty.check_serde(&Pair(n, None)).await,
+            Err(Error::InvalidData { .. })
+        ));
+    }
+    for &n in numbers {
         let key = serde_json::to_string(&n).unwrap();
         let input = Pair(n, None);
         let data = serde_json::from_str(&serde_json::to_string(&input).unwrap()).unwrap();
@@ -116,10 +113,7 @@ async fn json_f32_keys_match_wire_names_and_detect_duplicates() {
         let v = Validator::with_schema(Schema::from_json(schema.to_string()).unwrap());
         v.check_map(&data).await.unwrap();
         v.check_serde(&input).await.unwrap();
-        for validator in [
-            &v,
-            &Validator::with_schema(Schema::from_json(r#"{"fields":{}}"#).unwrap()),
-        ] {
+        for validator in [&v, &empty] {
             assert!(
                 matches!(
                     validator.check_serde(&Pair(n, Some(key.clone()))).await,
@@ -129,6 +123,44 @@ async fn json_f32_keys_match_wire_names_and_detect_duplicates() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn json_f32_keys_match_wire_names_and_detect_duplicates() {
+    check_float_keys(
+        &[
+            1e-6_f32,
+            1e13,
+            -0.0,
+            DECIMAL_TIE,
+            f32::from_bits(1),
+            f32::MIN,
+            f32::MIN_POSITIVE,
+            f32::MAX,
+        ],
+        &[f32::NAN, f32::INFINITY, f32::NEG_INFINITY],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn json_f64_keys_match_wire_names_and_detect_duplicates() {
+    check_float_keys(
+        &[
+            0.0_f64,
+            -0.0,
+            1e-6,
+            1e16,
+            3e23,
+            -1.0123221e-27,
+            f64::from_bits(1),
+            f64::MIN_POSITIVE,
+            f64::MIN,
+            f64::MAX,
+        ],
+        &[f64::NAN, f64::INFINITY, f64::NEG_INFINITY],
+    )
+    .await;
 }
 
 #[tokio::test]

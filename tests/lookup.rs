@@ -675,3 +675,51 @@ async fn publication_identifiers_bound_lengths_and_keep_separator_limits() {
         assert!(v.value(&text, "isbn").await.is_err());
     }
 }
+
+#[tokio::test]
+async fn utf8_length_bounds_match_scalar_counts_on_all_input_routes() {
+    let v = Validator::new();
+    for s in [
+        "",
+        "a",
+        "é",
+        "汉",
+        "😀",
+        "e\u{301}",
+        "aé汉😀",
+        &"汉😀".repeat(4096),
+    ] {
+        let n = s.chars().count();
+        for (rule, pass) in [
+            (format!("min={n}"), true),
+            (format!("max={n}"), true),
+            (format!("length(exact={n})"), true),
+            (format!("range(min={n},max={n})"), true),
+            (format!("gt={n}"), false),
+            (format!("lt={n}"), false),
+            (format!("gte={}", n + 1), false),
+            (format!("lte={}", n + 1), true),
+            (format!("gt={}", i128::MAX), false),
+            (format!("lt={}", i128::MIN), false),
+            ("min=3".to_owned(), n >= 3),
+            ("max=64".to_owned(), n <= 64),
+        ] {
+            let fields = json!({"fields":{"text":{"type":"string","rules":rule}}});
+            let schema = Validator::with_schema(Schema::from_json(fields.to_string()).unwrap());
+            let input = json!({"text":s});
+            for result in [
+                v.value(&s, &rule).await,
+                v.value(&s.to_owned(), &rule).await,
+                v.value(&Some(s), &rule).await,
+                v.value(&input["text"], &rule).await,
+                schema.check_map(&input).await,
+                schema.check_serde(&input).await,
+            ] {
+                assert_eq!(result.is_ok(), pass, "{rule} for {n} scalars: {result:?}");
+                if let Err(err) = result {
+                    assert!(err.fields().is_some(), "{err:?}");
+                }
+            }
+        }
+    }
+}

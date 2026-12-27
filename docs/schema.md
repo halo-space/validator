@@ -161,6 +161,13 @@ The Schema is resolved and compiled before user serialization, so
 `MissingSchema` or invalid Schema configuration cannot be hidden by a custom
 serializer failure.
 
+For a field declared as `type: array` without `fields`, `check_serde` can
+count elements without storing the entire array when rules only check
+presence or length. For example, `min=1` still visits every element, so a
+later invalid value fails the call. An empty `fields: {}` still requires
+object elements. Rules that read items, such as `unique`, keep the data
+they need. Array length comes from the actual elements emitted by Serde.
+
 `check_serde` returns `Error::InvalidData` when two entries in the same object
 produce the same JSON key. This includes collisions from `serde(flatten)`,
 `serde(rename)` and map keys such as the integer `1` and the string `"1"`.

@@ -10,6 +10,13 @@ use super::path::parse_path;
 use super::validate::{preflight_fields, type_error, validate_fields};
 use super::{FieldDef, Fields, Type, invalid};
 
+// Only the serializer can produce a projected input. Never interpret a
+// caller's check_map array as internal count data.
+pub(crate) enum Input<'a> {
+    Map(&'a JsonValue),
+    Projected(JsonValue),
+}
+
 pub(crate) struct Tree {
     root: Scope,
 }
@@ -30,21 +37,25 @@ impl Tree {
     pub(crate) fn convert<T: serde::Serialize + ?Sized>(
         &self,
         value: &T,
-    ) -> serde_json::Result<JsonValue> {
-        super::serialize::convert(value, &self.root)
+    ) -> serde_json::Result<Input<'static>> {
+        super::serialize::convert(value, &self.root).map(Input::Projected)
     }
 
     pub(crate) async fn validate(
         &self,
         context: &Context<'_>,
         errors: &mut Vec<FieldError>,
-        data: &JsonValue,
+        input: &Input<'_>,
     ) -> Result<(), Error> {
+        let (data, projected) = match input {
+            Input::Map(data) => (*data, false),
+            Input::Projected(data) => (data, true),
+        };
         let Some(object) = data.as_object() else {
             return type_error(context, errors, FieldTarget::value(), data, "object");
         };
 
-        validate_fields(context, errors, &self.root, object).await
+        validate_fields(context, errors, &self.root, object, projected).await
     }
 }
 
@@ -86,7 +97,7 @@ impl Scope {
         // and dependencies reached through aliases or alternatives.
         if dependencies.extension {
             for (_, node) in &mut nodes {
-                node.project = false;
+                node.projection = Projection::Full;
             }
         } else {
             for name in dependencies.siblings {
@@ -118,15 +129,22 @@ fn retain(fields: &mut [(String, Node)], name: &str, rest: &[String]) {
             retain(&mut children.fields, next, tail);
         }
     } else {
-        node.project = false;
+        node.projection = Projection::Full;
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Projection {
+    Full,
+    Fields,
+    Count,
 }
 
 pub(super) struct Node {
     pub(super) ty: Option<Type>,
     pub(super) group: Group,
     pub(super) dynamic_targets: bool,
-    pub(super) project: bool,
+    pub(super) projection: Projection,
     pub(super) children: Fields<Scope>,
 }
 
@@ -144,7 +162,7 @@ impl Node {
         };
         let mut item_paths = BTreeMap::new();
         let mut dynamic_targets = false;
-        let mut project_items = item_fields.is_some();
+        let mut project_items = field.ty == Some(Type::Array);
         let group = Group::compile_with_fields(
             &field.exprs,
             registry,
@@ -155,8 +173,21 @@ impl Node {
                 // unique reads fields whose paths the compiler has verified.
                 project_items &= matches!(
                     name,
-                    "required" | "isdefault" | "length" | "min" | "max" | "range"
-                ) || (name == "unique" && signature.item_fields(params).is_some());
+                    "required"
+                        | "isdefault"
+                        | "length"
+                        | "min"
+                        | "max"
+                        | "range"
+                        | "eq"
+                        | "ne"
+                        | "gt"
+                        | "gte"
+                        | "lt"
+                        | "lte"
+                ) || (item_fields.is_some()
+                    && name == "unique"
+                    && signature.item_fields(params).is_some());
                 dynamic_targets |= bind_targets(
                     name,
                     signature,
@@ -176,9 +207,18 @@ impl Node {
             }
         };
 
+        let projection = if project_items && item_fields.is_none() {
+            Projection::Count
+        } else if project_items
+            || (field.ty == Some(Type::Object) && group.is_empty() && children.is_declared())
+        {
+            Projection::Fields
+        } else {
+            Projection::Full
+        };
         Ok(Self {
             ty: field.ty,
-            project: project_items || (field.ty == Some(Type::Object) && group.is_empty()),
+            projection,
             group,
             dynamic_targets,
             children,
@@ -214,7 +254,7 @@ fn bind_targets<'a>(
                 dependencies.paths.entry(target.to_owned()).or_insert(path);
             } else if let Some((key, field)) = fields.get_key_value(target) {
                 // Conditions take literal names, including any dots.
-                if field.fields.is_declared() {
+                if field.fields.is_declared() || field.ty == Some(Type::Array) {
                     dependencies.siblings.insert(key);
                 }
                 dynamic |= field.ty.is_none();

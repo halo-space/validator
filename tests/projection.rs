@@ -312,3 +312,170 @@ async fn extension_with_explicit_target_can_read_other_siblings() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn counted_arrays_match_unprojected_inputs_and_embedded_json() {
+    for rule in [
+        "required",
+        "isdefault",
+        "omitempty,min=2",
+        "bounds",
+        "length(exact=1)|length(exact=3)",
+        "eq=1",
+        "ne=2",
+        "gt=1",
+        "gte=1",
+        "lt=2",
+        "lte=2",
+    ] {
+        let v = Validator::with_schema(schema(json!({"rows":{"type":"array","rules":rule}})))
+            .alias("bounds", "required,range(min=2,max=3)")
+            .unwrap();
+        v.prepare().unwrap();
+        for data in [
+            json!({}),
+            json!({"rows":null}),
+            json!({"rows":false}),
+            json!({"rows":2}),
+            json!({"rows":{"a":[1,2]}}),
+            json!({"rows":[]}),
+            json!({"rows":[999]}),
+            json!({"rows":[0]}),
+            json!({"rows":[1,2]}),
+            json!({"rows":[null, false, [2,3]]}),
+            json!({"rows":[1,2,3,4]}),
+        ] {
+            let raw = RawValue::from_string(data.to_string()).unwrap();
+            let expected = v.check_map(&data).await;
+            for result in [v.check_serde(&data).await, v.check_serde(&raw).await] {
+                match (&expected, result) {
+                    (Ok(()), Ok(())) => {}
+                    (Err(left), Err(right)) => {
+                        assert!(left.fields().is_some());
+                        assert_eq!(left.fields(), right.fields(), "{rule}: {data}");
+                    }
+                    (left, right) => panic!("{rule}: {data}: {left:?} vs {right:?}"),
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn counted_arrays_use_actual_events_including_tuples_and_bytes() {
+    use serde::ser::SerializeSeq;
+    #[derive(Serialize)]
+    struct Data<T> {
+        rows: T,
+    }
+    struct Hint(Option<usize>);
+    impl Serialize for Hint {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            let mut seq = s.serialize_seq(self.0)?;
+            seq.serialize_element("a")?;
+            seq.serialize_element(&[1, 2, 3])?;
+            seq.end()
+        }
+    }
+    struct Bytes;
+    impl Serialize for Bytes {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_bytes(&[0, 255])
+        }
+    }
+    let v = Validator::with_schema(schema(
+        json!({"rows":{"type":"array","rules":"length(exact=2)"}}),
+    ));
+    for hint in [None, Some(0), Some(usize::MAX)] {
+        v.check_serde(&Data { rows: Hint(hint) }).await.unwrap();
+    }
+    v.check_serde(&Data { rows: Bytes }).await.unwrap();
+    v.check_serde(&Data {
+        rows: Some(("x", 1)),
+    })
+    .await
+    .unwrap();
+    let data = Data {
+        rows: [Count(0.into()), Count(0.into())],
+    };
+    v.check_serde(&data).await.unwrap();
+    assert!(
+        data.rows
+            .iter()
+            .all(|entry| entry.0.load(Ordering::Relaxed) == 1)
+    );
+}
+
+#[tokio::test]
+async fn array_projection_respects_full_parents_and_reused_frames() {
+    let leaf = json!({"type":"array","rules":"length(exact=1)"});
+    let v = Validator::with_schema(schema(json!({
+        "a":{"fields":{"items":leaf}},
+        "b":{"rules":"required","fields":{"items":leaf}},
+        "c":{"type":"array","fields":{"items":leaf}},
+        "d":{"type":"array","rules":"required","fields":{}},
+        "e":{"type":"array","rules":"unique"}
+    })));
+    let mut data = json!({
+        "a":{"items":[999]}, "b":{"items":[999]},
+        "c":[{"items":[2]}, {"items":[999]}], "d":[{}], "e":[1,2]
+    });
+    v.check_map(&data).await.unwrap();
+    v.check_serde(&data).await.unwrap();
+    data["b"]["items"] = json!([1, 2]);
+    data["c"][1]["items"] = json!([]);
+    data["d"] = json!([false]);
+    data["e"] = json!([1, 1]);
+    let err = v.check_serde(&data).await.unwrap_err();
+    assert_eq!(err.fields().unwrap().len(), 4);
+    assert_eq!(err.fields(), v.check_map(&data).await.unwrap_err().fields());
+}
+
+#[tokio::test]
+async fn counted_arrays_do_not_short_circuit_invalid_elements() {
+    #[derive(Serialize)]
+    struct Data {
+        rows: Vec<f64>,
+    }
+    let v = Validator::with_schema(Config::new().fail_fast(true).bind(schema(json!({
+        "first":{"rules":"required"},
+        "rows":{"type":"array","rules":"max=1"}
+    }))));
+    let data = Data {
+        rows: vec![1., 2., f64::NAN],
+    };
+    assert!(matches!(
+        v.check_serde(&data).await,
+        Err(Error::InvalidData { .. })
+    ));
+    for raw in [r#"{"rows":[1,2,{"k":1,"k":2}]}"#, r#"{"rows":[1,2,1e400]}"#] {
+        let input = RawValue::from_string(raw.into()).unwrap();
+        assert!(matches!(
+            v.check_serde(&input).await,
+            Err(Error::InvalidData { .. })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn array_contents_remain_available_to_sibling_rules() {
+    let v = Validator::with_schema(schema(json!({
+        "rows":{"type":"array","rules":"min=1"},
+        "other":{"rules":"inspect"}
+    })))
+    .rule("inspect", Observe)
+    .unwrap();
+    v.check_serde(&json!({"rows":[{"id":1,"extra":"visible"}],"other":true}))
+        .await
+        .unwrap();
+    let v = Validator::with_schema(schema(json!({
+        "rows":{"type":"array","rules":"required"},
+        "other":{"rules":[{"required_if":{"rows":"2"}}]}
+    })));
+    let data = json!({"rows":[1,2]});
+    let expected = v.check_map(&data).await.unwrap_err();
+    assert_eq!(
+        v.check_serde(&data).await.unwrap_err().fields(),
+        expected.fields()
+    );
+}

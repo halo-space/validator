@@ -19,7 +19,7 @@ use serde_json::Value as JsonValue;
 use crate::core::{Expr, Registry};
 use crate::{Error, FloatKind, IntKind, Kind, UintKind, Value};
 
-pub(crate) use self::compile::Tree;
+pub(crate) use self::compile::{Input, Tree};
 use self::parser::{
     expressions as parse_expressions, fields as parse_fields, invalid, reject_unknown_keys,
 };
