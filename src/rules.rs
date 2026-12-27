@@ -15,4 +15,4 @@ mod size;
 mod string;
 
 pub(crate) use alias::load as load_aliases;
-pub(crate) use register::{Handler, load, load_local};
+pub(crate) use register::{Handler, Read, load, load_local};

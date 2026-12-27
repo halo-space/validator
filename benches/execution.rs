@@ -84,12 +84,28 @@ async fn main() {
     ] {
         measure(&v, label, rule, input, 150_000).await;
     }
-    measure(&v, "lower/256k", "lowercase", &"a".repeat(262144), 500).await;
-    measure(&v, "upper/256k", "uppercase", &"A".repeat(262144), 500).await;
+    #[cfg(feature = "network")]
+    {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        let v6: Ipv6Addr = "2001:db8:1234:5678:9abc:def0:abcd:1234".parse().unwrap();
+        measure(
+            &v,
+            "ipv4/native",
+            "ipv4",
+            Ipv4Addr::new(192, 0, 2, 1),
+            150_000,
+        )
+        .await;
+        measure(&v, "ipv6/native", "ipv6", v6, 150_000).await;
+        measure(&v, "ip/native", "ip", IpAddr::V6(v6), 150_000).await;
+        measure(&v, "ipv6/text", "ipv6", v6.to_string(), 150_000).await;
+    }
+    measure(&v, "lower/256k", "lowercase", "a".repeat(262144), 500).await;
+    measure(&v, "upper/256k", "uppercase", "A".repeat(262144), 500).await;
 }
 
-async fn measure(v: &Validator, label: &str, rule: &str, input: &str, rounds: usize) {
-    let plan = v.compile::<&str>(rule).unwrap();
+async fn measure<T: Value>(v: &Validator, label: &str, rule: &str, input: T, rounds: usize) {
+    let plan = v.compile::<T>(rule).unwrap();
     plan.check(&input).await.unwrap();
     let rounds = if cfg!(debug_assertions) { 1 } else { rounds };
     let start = Instant::now();

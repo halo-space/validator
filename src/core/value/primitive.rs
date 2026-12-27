@@ -34,6 +34,11 @@ impl<T: Value> Value for Option<T> {
         self.as_ref().is_none_or(Value::is_empty_value)
     }
 
+    #[cfg(feature = "network")]
+    fn __ip(&self) -> Option<std::net::IpAddr> {
+        self.as_ref().and_then(Value::__ip)
+    }
+
     fn string(&self) -> Option<Cow<'_, str>> {
         self.as_ref().and_then(Value::string)
     }

@@ -730,3 +730,175 @@ async fn format_boundaries_match_across_derive_map_and_serde() {
         assert_eq!(rules, ["datetime", "email", "fqdn", "ulid"]);
     }
 }
+
+#[test]
+fn negative_limits_are_rejected_only_when_they_describe_lengths() {
+    use std::collections::{BTreeMap, HashMap};
+
+    fn reject<T: Value>(v: &Validator, expr: &str) {
+        assert!(
+            matches!(
+                v.compile::<T>(expr),
+                Err(Error::InvalidRuleExpression { .. })
+            ),
+            "{}: {expr}",
+            std::any::type_name::<T>()
+        );
+    }
+    let v = Validator::new();
+    for expr in [
+        "min=-1",
+        "max=-1",
+        "length(exact=-1)",
+        "length(min=-1)",
+        "length(max=-1)",
+        "length(min=-2,max=-1)",
+        "range(min=-3,max=1)",
+        "range(min=-3,max=-1)",
+        "gt=-1",
+        "gte=-1",
+        "lt=-1",
+        "lte=-1",
+        "omitempty,min=-1",
+        "required|max=-1",
+    ] {
+        v.compile::<i32>(expr).unwrap();
+        v.compile::<f64>(expr).unwrap();
+        reject::<String>(&v, expr);
+        reject::<Option<&str>>(&v, expr);
+        reject::<Vec<u8>>(&v, expr);
+    }
+    for expr in ["eq=-1", "ne=-1"] {
+        v.compile::<String>(expr).unwrap();
+        v.compile::<i32>(expr).unwrap();
+        reject::<Vec<u8>>(&v, expr);
+        reject::<[u8; 2]>(&v, expr);
+        reject::<&[u8]>(&v, expr);
+        reject::<HashMap<String, u8>>(&v, expr);
+        reject::<BTreeMap<String, u8>>(&v, expr);
+    }
+}
+
+#[tokio::test]
+async fn negative_lengths_cannot_hide_behind_optional_fields_or_empty_dives() {
+    #[derive(Validate)]
+    struct Input {
+        #[validate(omitempty, length(exact = "-1"))]
+        title: Option<String>,
+        #[validate(dive(max = "-1"))]
+        names: Vec<String>,
+    }
+    let v = Validator::new().alias("negative", "max=-1").unwrap();
+    let data = Input {
+        title: None,
+        names: vec![],
+    };
+    for name in ["title", "names"] {
+        assert!(matches!(
+            v.partial(&data, [name]).await,
+            Err(Error::InvalidRuleExpression { .. })
+        ));
+    }
+    assert!(matches!(
+        v.value(&"", "omitempty,required|negative").await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    for ty in ["string", "array", "object"] {
+        let s = Schema::from_json(
+            json!({"fields":{"a":{"type":ty,"rules":"omitempty,required|negative"}}}).to_string(),
+        )
+        .unwrap();
+        let schema = Validator::with_schema(s)
+            .alias("negative", "max=-1")
+            .unwrap();
+        for result in [
+            schema.prepare(),
+            schema.check_map(&json!({})).await,
+            schema.check_serde(&json!({})).await,
+        ] {
+            assert!(
+                matches!(result, Err(Error::InvalidRuleExpression { .. })),
+                "{ty}: {result:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn shared_limits_follow_the_current_input_kind() {
+    let v = Validator::new();
+    let schema =
+        Validator::with_schema(Schema::from_yaml("fields:\n  x: {rules: [{min: -2}]}").unwrap());
+    schema.prepare().unwrap();
+    schema.check_map(&json!({"x": -1})).await.unwrap();
+    assert!(matches!(
+        schema.check_serde(&json!({"x": ""})).await,
+        Err(Error::InvalidRuleExpression { .. })
+    ));
+    schema.check_map(&json!({"x": -2})).await.unwrap();
+
+    let plan = v.compile::<Json>("min=-2").unwrap();
+    plan.check(&json!(-1)).await.unwrap();
+    for value in [json!("abc"), json!([]), json!({})] {
+        assert!(matches!(
+            plan.check(&value).await,
+            Err(Error::InvalidRuleExpression { .. })
+        ));
+    }
+    plan.check(&json!(-2)).await.unwrap();
+    v.value(&-2i32, "range(min=-3,max=-1),length(exact=-2)")
+        .await
+        .unwrap();
+    v.value(&-1.5f64, "range(min=-2,max=-1)").await.unwrap();
+    v.value(&"-1", "eq=-1").await.unwrap();
+    v.value(&"", "length(exact=0),lt=1").await.unwrap();
+    v.value(&Vec::<u8>::new(), "eq=0,range(min=0,max=0)")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn numeric_rules_match_only_finite_native_numbers() {
+    #[derive(Validate)]
+    struct Input {
+        #[validate(number)]
+        scalar: f32,
+        #[validate(dive(omitempty, numeric))]
+        values: Vec<Option<f64>>,
+    }
+    let v = Validator::new();
+    for rule in ["number", "numeric"] {
+        let plan = v.compile::<f64>(rule).unwrap();
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for result in [
+                plan.check(&value).await,
+                v.value(&(value as f32), rule).await,
+                v.value(&Some(value), rule).await,
+            ] {
+                let err = result.unwrap_err();
+                assert_eq!(err.fields().unwrap()[0].rule(), rule);
+            }
+        }
+        for value in [0.0, -0.0, -1.25, f64::MIN, f64::MAX] {
+            plan.check(&value).await.unwrap();
+        }
+        v.value(&i128::MIN, rule).await.unwrap();
+        v.value(&u128::MAX, rule).await.unwrap();
+        v.value(&"0123", rule).await.unwrap();
+        assert!(v.value(&"NaN", rule).await.unwrap_err().is_failed());
+    }
+    let err = v
+        .validate(&Input {
+            scalar: f32::NAN,
+            values: vec![None, Some(f64::INFINITY), Some(0.0)],
+        })
+        .await
+        .unwrap_err();
+    let fields = err.fields().unwrap();
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].namespace().as_str(), "Input.scalar");
+    assert_eq!(fields[1].namespace().as_str(), "Input.values[1]");
+    v.value(&"-1.5", "numeric").await.unwrap();
+    assert!(v.value(&"-1.5", "number").await.unwrap_err().is_failed());
+    v.value(&vec![f64::NAN, f64::NAN], "unique").await.unwrap();
+}

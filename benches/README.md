@@ -1,3 +1,26 @@
+# 0.5.29 同级数组引用、原生 IP 和 Schema 指纹
+
+在 Apple Silicon、Rust 1.101.0、默认功能和 Tokio 单线程运行时下，用相同的独立消费端对照 crates.io 0.5.28 与本地 0.5.29。两边均以 release 模式构建，除两个 validator 包外，依赖版本完全相同。使用 `serde_json` 1.0.157，未开启 `arbitrary_precision`。每组预热后测 7 轮，取单次平均耗时的中位数。分两批交替新旧顺序共测 18 组，表中取这 18 组的中位数。分配量为预热后单次调用累计请求的堆字节数。
+
+| 场景 | 0.5.28 | 0.5.29 | 分配量变化 |
+|---|---:|---:|---:|
+| 10 万项数组，同级 `required` | 0.464 ms | 0.460 ms | 674 B → 674 B |
+| 同级 `required_with=rows` | 5.904 ms | 0.460 ms | 8,258,178 B → 674 B |
+| 同级 `required_if(rows=100000)` | 5.925 ms | 0.460 ms | 8,258,178 B → 674 B |
+| `Ipv4Addr` 执行 `ipv4` | 144.4 ns | 42.8 ns | 24 B → 0 B |
+| `Ipv6Addr` 执行 `ipv6` | 307.1 ns | 43.0 ns | 120 B → 0 B |
+| `IpAddr::V6` 执行 `ip` | 311.9 ns | 43.7 ns | 120 B → 0 B |
+| 预先格式化的 `String` 执行 `ipv6` | 82.1 ns | 83.6 ns | 0 B → 0 B |
+| 解析 10 字段 JSON Schema | 12.47 μs | 9.01 μs | 23,711 B → 18,264 B |
+| 解析 1,000 字段 JSON Schema | 1.273 ms | 0.948 ms | 2,271,815 B → 1,874,666 B |
+| 对照组 10 万个 `u32` 执行 `dive(min=1)` | 5.172 ms | 5.324 ms | 2,080 B → 2,080 B |
+
+前三组复用含 10 万个 `1.25_f32` 的 `rows` 和内容为 `ok` 的 `note`。数组声明为 `array`，规则为 `min=1`，未声明子字段。序列化仍逐项检查输入。扩展规则和直接去重等需要完整数据的场景仍会保留相应内容。原生 IP 数据使用已编译计划，文本对照不含地址格式化时间。Schema 解析包含规则读取和内容指纹生成，不含后续校验计划编译。
+
+同级数组引用耗时降低约 92.2%，原生 IPv6 地址校验耗时降低约 86%，1,000 字段 Schema 解析耗时降低约 25.6%。对照组中的 `dive(min=1)` 耗时增加约 2.9%，字符串 `ipv6` 耗时增加约 1.8%。这些数字仅适用于上述输入和测试环境。
+
+使用 `cargo bench --locked --bench serde --bench execution --bench lookup` 复测这些场景。工作区开发依赖会额外开启 `serde_json/arbitrary_precision`，基准绝对值可能与独立项目不同。分配预算见 `tests/allocations.rs`。
+
 # 0.5.27 字符串长度、数组计数和浮点 Map 键
 
 在 Apple Silicon、Rust 1.101.0、默认功能和 Tokio 单线程运行时下，用同一份独立消费端代码对比 crates.io 0.5.26 与本地 0.5.27 的 release 构建。两边均使用 `serde_json` 1.0.157 和相同的分配计数器。每组预热后测 3 轮，取每次调用平均耗时的中位数。交替新旧顺序重复 11 组，再取中位数。计时不含构造输入和编译校验计划。可用 `cargo bench --locked --bench text --bench serde` 复测主要场景。工作区的开发依赖会额外启用 `serde_json/arbitrary_precision`，独立消费者未启用该功能。

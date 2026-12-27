@@ -69,3 +69,14 @@ fn rune(field: &Field<'_>, rule: &str) -> Result<char, crate::Error> {
             reason: "value must contain exactly one Unicode scalar".to_owned(),
         })
 }
+
+fn matches_number(field: &Field<'_>, pattern: fn() -> &'static regex::Regex) -> bool {
+    match field.value().number() {
+        Some(crate::Number::Float(n)) => n.is_finite(),
+        Some(crate::Number::Int(_) | crate::Number::Uint(_)) => true,
+        None => field
+            .value()
+            .string()
+            .is_some_and(|text| pattern().is_match(&text)),
+    }
+}

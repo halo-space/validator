@@ -24,8 +24,10 @@ Current built-in rules:
   `alphaunicode`, `alphanum`, `alphanumspace`, `alphanumunicode`, `numeric`,
   `number`, `lowercase`, `uppercase`, `boolean`
 
-  Here `number` means an ASCII-digit predicate for strings, not a Schema type;
-  `numeric` additionally accepts a sign and decimal fraction.
+  For text, `number` accepts ASCII digits only. `numeric` also accepts a leading
+  sign and a decimal fraction. Both rules accept native integers and finite
+  floats. NaN and either infinity fail these rules with `Error::Failed`.
+  `check_serde` rejects non-finite floats as `Error::InvalidData` before rules run.
 - Format: `email`, `regex`, `json`, `datetime`, `e164`, `base32`, `base64`,
   `base64url`, `base64rawurl`, `hexadecimal`, `url_encoded`, `html`,
   `html_encoded`, `jwt`, `mac`, `semver`, `origin`, `datauri`, `latitude`,
@@ -119,6 +121,14 @@ Ordered comparison and size rules dispatch by field type:
   values. They fail `required`, match a `null` condition and share one key for
   `unique`. Other present options, including `Some(false)`, `Some(0)` and
   `Some("")`, satisfy `required`. Rules that skip missing values still skip them.
+
+Length bounds must be non-negative integers. This applies to `length`,
+`min`, `max`, `range`, `gt`, `gte`, `lt` and `lte` on strings and collections,
+and to `eq` and `ne` on collections. A negative length produces
+`Error::InvalidRuleExpression` during preflight. Text equality still compares
+the literal text, so `eq=-1` matches the string `"-1"`. Signed integers and
+floats keep their negative numeric bounds. For untyped JSON, the check
+runs when the actual input kind is known.
 
 For a text field, a missing or null target fails `fieldcontains` and passes
 `fieldexcludes`. If both values are present, both must expose text or the

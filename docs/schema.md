@@ -103,13 +103,11 @@ When `check_map` expects an object at the root or in an array, a number
 outside the supported range also returns `Error::InvalidData`. A number
 within range in the same position produces a normal `type` failure.
 
-Schema type names and validation rule names belong to different namespaces.
-`type: float` declares the field's data type. The `number` rule is a predicate:
-it accepts native numeric values and strings containing ASCII digits only, such
-as `"12345"`; it rejects signs and decimal points. The `numeric` rule also
-accepts native numeric values, but its string form may contain a leading sign
-and a decimal fraction, such as `"-12.5"`. Therefore `number` is valid under
-`rules`, but is not a valid Schema `type`.
+Use `type: float` to declare a floating-point field. Both `number` and
+`numeric` are validation rules that accept integers and finite floats.
+For strings, `number` accepts ASCII digits only, such as `"12345"`.
+`numeric` also permits a leading sign and a decimal fraction, such as
+`"-12.5"`. Use these names under `rules`.
 
 For `type: array`, `fields` describes object elements and supports field
 uniqueness directly:

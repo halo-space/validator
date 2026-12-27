@@ -24,7 +24,6 @@ struct Child<'a> {
 struct Frame<'a> {
     row: Row<'a>,
     field: usize,
-    projected: bool,
     remaining: std::iter::Enumerate<std::slice::Iter<'a, JsonValue>>,
     parent: usize,
     base: usize,
@@ -33,9 +32,8 @@ struct Frame<'a> {
 impl<'a> Frame<'a> {
     fn new(scope: &'a Scope, projected: bool) -> Self {
         Self {
-            row: Row::new(scope),
+            row: Row::new(scope, projected),
             field: 0,
-            projected,
             remaining: [].iter().enumerate(),
             parent: 0,
             base: 0,
@@ -63,11 +61,6 @@ impl<'a> Frame<'a> {
                 return Err(error);
             }
 
-            let value = if self.projected && field.projection == Projection::Count {
-                value.counted()
-            } else {
-                value
-            };
             let children = raw.zip(field.children.declared());
             if !field.group.is_empty() {
                 field.group.check_inputs(access)?;
@@ -101,7 +94,7 @@ impl<'a> Frame<'a> {
                 }
                 self.field += i + 1;
                 // A fully retained parent also retains every descendant.
-                let projected = self.projected && field.projection == Projection::Fields;
+                let projected = access.projected && field.projection == Projection::Fields;
                 return Ok(Some(Child {
                     name,
                     scope,
@@ -127,8 +120,7 @@ impl<'a> Frame<'a> {
         path.push_str(child.name);
         self.base = path.len();
         self.field = 0;
-        self.projected = child.projected;
-        self.row.reset(child.scope);
+        self.row.reset(child.scope, child.projected);
         match child.value {
             JsonValue::Array(values) => {
                 self.remaining = values.iter().enumerate();
@@ -232,7 +224,7 @@ pub(super) fn preflight_fields(
     scope: &Scope,
 ) -> Result<(), crate::Error> {
     let object = serde_json::Map::new();
-    let mut access = Row::new(scope);
+    let mut access = Row::new(scope, false);
     access.load(&object);
 
     for (name, field, value) in access.fields(0) {

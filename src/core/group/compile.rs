@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::model::{Action, Check, Group, Leaf, Mode, Step};
 use crate::core::{Entry, Error, Expr, Params, RawParams, Registry, Signature, Spec};
+use crate::rules::Read;
 
 // Per compiled expression, including alternative branches and repeated uses.
 const MAX_DEPTH: usize = 32;
@@ -14,7 +15,7 @@ struct Compiled {
     depth: usize,
 }
 
-type Inspect<'a> = dyn FnMut(&str, &Signature, &Params, bool) -> Result<(), Error> + 'a;
+type Inspect<'a> = dyn FnMut(&str, &Signature, &Params, Read) -> Result<(), Error> + 'a;
 
 #[derive(Default)]
 struct Expansion<'a> {
@@ -93,7 +94,7 @@ impl Group {
         exprs: &[Expr],
         registry: &Registry,
         items: bool,
-        mut inspect: impl FnMut(&str, &Signature, &Params, bool) -> Result<(), Error>,
+        mut inspect: impl FnMut(&str, &Signature, &Params, Read) -> Result<(), Error>,
     ) -> Result<Self, Error> {
         let mode = if items {
             Mode::SchemaWithItems
@@ -195,14 +196,14 @@ impl Group {
         }
 
         match registry.get(name) {
-            Some(Entry::Rule { handler, extension }) => {
+            Some(Entry::Rule(handler)) => {
                 let signature = match mode {
                     Mode::Schema | Mode::SchemaWithItems => handler.schema_signature(),
                     _ => handler.metadata().signature(),
                 };
                 let params = signature.bind(name, params)?;
                 if let Some(inspect) = &mut aliases.inspect {
-                    inspect(name, &signature, &params, *extension)?;
+                    inspect(name, &signature, &params, handler.read())?;
                 }
                 if signature.requires_fields() {
                     if !mode.fields() {

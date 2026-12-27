@@ -189,6 +189,20 @@ A frame remembers the next sibling and array
 index while child rules run. The traversal loop awaits each rule without
 boxing a recursive future for each object.
 
+### Native IP addresses
+
+With the network feature, `ip`, `ipv4` and `ipv6` use the family of a native
+Rust address directly. `Option` forwards the address when present. Other
+values keep the text parser, and a native address still exposes its string
+representation to rules that need it.
+
+### Schema identity
+
+Parsing appends the typed content fingerprint into one buffer. Strings and
+keys use byte lengths. Arrays retain item order. Objects use sorted keys,
+even when the consumer enables `serde_json/preserve_order`. Only an object
+whose keys are out of order needs a temporary list of entries.
+
 ### Serde input
 
 `check_serde` walks the input once and builds a JSON value containing the
@@ -206,11 +220,14 @@ input use ordinary array lengths throughout their descendants.
 
 Nested projection preserves array positions and the declared paths used by
 keyed `unique`. Rules that inspect whole objects, such as `omitempty` or
-object length checks, retain those objects. After binding the entire scope, the compiler
-retains the full value at each target referenced by a built-in rule, including
-aliases and alternatives. Other branches can still project, even below a
-shared parent. Conditions use literal sibling names. Extensions can inspect
-any sibling, so their scope retains all declared children in full. The built-in `regex` cache is local to the configuration
+object length checks, retain those objects. The compiler combines the data requirements of all
+rules, including aliases and alternatives. Array presence, length conditions
+and length comparisons across fields can share a count. A rule such as bare
+`unique` retains the elements. The compiler binds count access for nested
+paths after applying all full-subtree requirements. Direct validation and
+sibling lookups share the same interpretation of a projected row.
+Conditions use literal sibling names. Extensions can inspect any sibling, so
+their scope retains all declared children in full. The built-in `regex` cache is local to the configuration
 and does not disable projection of sibling objects or arrays.
 The same asynchronous tree handles the result and `check_map` inputs.
 

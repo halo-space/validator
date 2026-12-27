@@ -79,11 +79,7 @@ mod tests {
     fn capacity_controls_sharing_between_bindings() {
         for capacity in [0, 1, 2] {
             let config = Config::new().cache(capacity);
-            let Some(Entry::Rule {
-                handler: Handler::Regex(pool),
-                ..
-            }) = config.registry.get("regex")
-            else {
+            let Some(Entry::Rule(Handler::Regex(pool))) = config.registry.get("regex") else {
                 panic!("missing regex pool");
             };
             let bind = |text: &str| {

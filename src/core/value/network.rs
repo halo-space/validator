@@ -16,6 +16,11 @@ impl Value for IpAddr {
         true
     }
 
+    #[cfg(feature = "network")]
+    fn __ip(&self) -> Option<IpAddr> {
+        Some(*self)
+    }
+
     fn string(&self) -> Option<Cow<'_, str>> {
         Some(Cow::Owned(self.to_string()))
     }
@@ -34,6 +39,11 @@ impl Value for Ipv4Addr {
         true
     }
 
+    #[cfg(feature = "network")]
+    fn __ip(&self) -> Option<IpAddr> {
+        Some(IpAddr::V4(*self))
+    }
+
     fn string(&self) -> Option<Cow<'_, str>> {
         Some(Cow::Owned(self.to_string()))
     }
@@ -50,6 +60,11 @@ impl Value for Ipv6Addr {
 
     fn required(&self) -> bool {
         true
+    }
+
+    #[cfg(feature = "network")]
+    fn __ip(&self) -> Option<IpAddr> {
+        Some(IpAddr::V6(*self))
     }
 
     fn string(&self) -> Option<Cow<'_, str>> {

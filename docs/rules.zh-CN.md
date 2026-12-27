@@ -14,7 +14,7 @@
 - Choice: `oneof`, `oneofci`, `noneof`, `noneofci`
 - String: `contains`, `containsany`, `containsrune`, `excludes`, `excludesall`, `excludesrune`, `startswith`, `endswith`, `startsnotwith`, `endsnotwith`, `ascii`, `printascii`, `multibyte`, `alpha`, `alphaspace`, `alphaunicode`, `alphanum`, `alphanumspace`, `alphanumunicode`, `numeric`, `number`, `lowercase`, `uppercase`, `boolean`
 
-  这里的 `number` 表示字符串的 ASCII 数字谓词，不是 Schema 类型；`numeric` 还允许正负号和小数部分。
+  对于字符串，`number` 只接受 ASCII 数字，`numeric` 还允许前导正负号和小数部分。对于原生数值，两者都接受整数和有限浮点数。NaN 及正负无穷会使这两条规则校验失败，返回 `Error::Failed`。`check_serde` 在执行规则前就会拒绝非有限浮点数，返回 `Error::InvalidData`。
 - Format: `email`, `regex`, `json`, `datetime`, `e164`, `base32`, `base64`, `base64url`, `base64rawurl`, `hexadecimal`, `url_encoded`, `html`, `html_encoded`, `jwt`, `mac`, `semver`, `origin`, `datauri`, `latitude`, `longitude`, `ssn`, `md4`, `md5`, `sha256`, `sha384`, `sha512`, `ripemd128`, `ripemd160`, `tiger128`, `tiger160`, `tiger192`, `eth_addr`, `mongodb`, `mongodb_connection_string`, `dns_rfc1035_label`, `cve`, `cron`, `ein`, `bic_iso_9362_2014`, `bic`, `isbn`, `isbn10`, `isbn13`, `issn`, `credit_card`, `luhn_checksum`, `hexcolor`, `rgb`, `rgba`, `hsl`, `hsla`, `cmyk`
 - Network: `url`, `uri`, `http`, `https`, `ip`, `ipv4`, `ipv6`, `cidr`, `cidrv4`, `cidrv6`, `hostname`, `hostname_port`, `hostname_rfc1123`, `fqdn`, `port`, `uuid`, `uuid3`, `uuid4`, `uuid5`, `uuid_rfc4122`, `uuid3_rfc4122`, `uuid4_rfc4122`, `uuid5_rfc4122`, `ulid`, `tcp4`, `tcp6`, `tcp`, `udp4`, `udp6`, `udp`
 - Alias: `iscolor`
@@ -84,6 +84,8 @@ unique(email,profile.id)
 - 有符号整数、无符号整数、浮点数分别按自己的数值族处理。
 - `std::time::SystemTime` 支持无参数时间比较，也支持同类型 `*_field` 字段间比较。
 - `None`、`Some(None)` 和 `Some(serde_json::Value::Null)` 都表示缺失，无法通过 `required`，匹配 `null` 条件，在 `unique` 中视作相同的键。`Some(false)`、`Some(0)` 和 `Some()` 都满足 `required`。
+
+长度参数必须是非负整数。该约束适用于字符串和集合的 `length`、`min`、`max`、`range`、`gt`、`gte`、`lt`、`lte`，以及集合的 `eq`、`ne`。负长度会在预检时返回 `Error::InvalidRuleExpression`。字符串的 `eq=-1` 仍按字面量匹配 `"-1"`。有符号整数和浮点数仍可使用负数边界。未声明类型的 JSON 字段会在实际类型确定后检查。
 
 对文本字段，`fieldcontains` 和 `fieldexcludes` 要求目标能提供文本。目标缺失或为 `null` 时，前者失败，后者通过。目标存在却不能提供文本时，两者都失败。被校验字段本身缺失时，沿用普通规则的跳过行为。
 

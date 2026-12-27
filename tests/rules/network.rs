@@ -431,3 +431,24 @@ async fn host_rules_limit_the_complete_name_without_the_root_dot() {
         }
     }
 }
+
+#[tokio::test]
+async fn native_addresses_preserve_families_and_text_fallbacks() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    let v = Validator::new();
+    let v4 = Ipv4Addr::new(192, 0, 2, 1);
+    let v6 = v4.to_ipv6_mapped();
+    v.value(&v4, "ip,ipv4").await.unwrap();
+    v.value(&v6, "ip,ipv6").await.unwrap();
+    v.value(&Ipv6Addr::UNSPECIFIED, "ipv6").await.unwrap();
+    for (address, ok, wrong) in [(IpAddr::V4(v4), "ipv4", "ipv6"), (IpAddr::V6(v6), "ipv6", "ipv4")] {
+        v.value(&Some(address), ok).await.unwrap();
+        v.value(&address.to_string(), ok).await.unwrap();
+        for err in [v.value(&address, wrong).await, v.value(&Some(address), wrong).await, v.value(&address.to_string(), wrong).await] {
+            assert!(matches!(err, Err(Error::Failed(_))));
+        }
+    }
+    v.value(&v4, "startswith=192").await.unwrap();
+    v.value(&Option::<IpAddr>::None, "omitempty,ip").await.unwrap();
+}

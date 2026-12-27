@@ -13,18 +13,11 @@ pub(super) struct Field<'a> {
 }
 
 impl<'a> Field<'a> {
-    pub(super) fn new(value: Option<&'a JsonValue>, ty: Option<Type>) -> Self {
+    pub(super) fn new(value: Option<&'a JsonValue>, ty: Option<Type>, counted: bool) -> Self {
         Self {
             value,
             ty,
-            counted: false,
-        }
-    }
-
-    pub(super) fn counted(self) -> Self {
-        Self {
-            counted: true,
-            ..self
+            counted: counted && value.is_some_and(JsonValue::is_array),
         }
     }
 

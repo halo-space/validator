@@ -104,6 +104,22 @@ async fn main() {
             none.check(black_box(&n)).await.unwrap()
         );
     }
+    for n in [10, 1000] {
+        let fields = (0..n)
+            .map(|i| {
+                (
+                    format!("f{i}"),
+                    json!({"type":"string","rules":"required,min=2"}),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>();
+        let text = json!({"fields":fields}).to_string();
+        measure!(
+            format!("schema/parse/{n}"),
+            20_000 / n,
+            drop(black_box(Schema::from_json(black_box(&text)).unwrap()))
+        );
+    }
     for n in [16, 4096] {
         let mut fields = json!({});
         let mut data = json!({});

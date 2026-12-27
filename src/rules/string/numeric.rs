@@ -9,14 +9,7 @@ pub(crate) struct Numeric;
 
 impl Rule for Numeric {
     async fn check(&self, field: &Field<'_>) -> Result<bool, crate::Error> {
-        if field.value().number().is_some() {
-            return Ok(true);
-        }
-
-        Ok(field
-            .value()
-            .string()
-            .is_some_and(|value| pattern().is_match(value.as_ref())))
+        Ok(super::matches_number(field, pattern))
     }
 }
 

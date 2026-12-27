@@ -118,31 +118,50 @@ impl Schema {
 }
 
 fn fingerprint(value: &JsonValue) -> String {
+    let mut output = String::new();
+    append(&mut output, value);
+    output
+}
+
+fn append(output: &mut String, value: &JsonValue) {
+    use std::fmt::Write as _;
+
     match value {
-        JsonValue::Null => "null".to_owned(),
-        JsonValue::Bool(value) => format!("bool:{value}"),
-        JsonValue::Number(value) => format!("number:{value}"),
-        JsonValue::String(value) => format!("string:{}:{value}", value.len()),
+        JsonValue::Null => output.push_str("null"),
+        JsonValue::Bool(value) => output.push_str(if *value { "bool:true" } else { "bool:false" }),
+        JsonValue::Number(value) => write!(output, "number:{value}").expect("writing to a String"),
+        JsonValue::String(value) => {
+            write!(output, "string:{}:{value}", value.len()).expect("writing to a String");
+        }
         JsonValue::Array(values) => {
-            let mut output = String::from("array[");
+            output.push_str("array[");
             for value in values {
-                output.push_str(&fingerprint(value));
+                append(output, value);
                 output.push(';');
             }
             output.push(']');
-            output
         }
         JsonValue::Object(values) => {
-            let mut entries = values.iter().collect::<Vec<_>>();
-            entries.sort_unstable_by_key(|(key, _)| *key);
-            let mut output = String::from("object{");
-            for (key, value) in entries {
-                output.push_str(&format!("{}:{}", key.len(), key));
-                output.push_str(&fingerprint(value));
+            output.push_str("object{");
+            let mut entry = |key: &str, value: &JsonValue| {
+                write!(output, "{}:{key}", key.len()).expect("writing to a String");
+                append(output, value);
                 output.push(';');
+            };
+            // serde_json normally sorts keys. A consumer enabling preserve_order
+            // can supply an insertion-ordered map instead.
+            if values.keys().is_sorted() {
+                for (key, value) in values {
+                    entry(key, value);
+                }
+            } else {
+                let mut entries = values.iter().collect::<Vec<_>>();
+                entries.sort_unstable_by_key(|(key, _)| *key);
+                for (key, value) in entries {
+                    entry(key, value);
+                }
             }
             output.push('}');
-            output
         }
     }
 }

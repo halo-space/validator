@@ -479,3 +479,125 @@ async fn array_contents_remain_available_to_sibling_rules() {
         expected.fields()
     );
 }
+
+async fn same_projection(v: &Validator, data: &Json) {
+    let raw = RawValue::from_string(data.to_string()).unwrap();
+    let expected = v.check_map(data).await;
+    for actual in [v.check_serde(data).await, v.check_serde(&raw).await] {
+        match (&expected, actual) {
+            (Ok(()), Ok(())) => {}
+            (Err(Error::Failed(a)), Err(Error::Failed(b))) => assert_eq!(*a, b, "{data}"),
+            (expected, actual) => panic!("map={expected:?}, projected={actual:?}, data={data}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn sibling_counts_handle_aliases_alternatives_and_wrong_types() {
+    for rule in [
+        "required_with=rows",
+        "required_without=rows",
+        "required_if(rows=2)",
+        "required_unless(rows=0)",
+        "isdefault|gt_field=rows",
+        "eq_field=rows",
+    ] {
+        let v = Validator::with_schema(schema(json!({
+            "a":{"type":"array","rules":"policy"},
+            "rows":{"type":"array","rules":"max=3"}
+        })))
+        .alias("policy", rule)
+        .unwrap();
+        v.prepare().unwrap();
+        for rows in [
+            Json::Null,
+            json!([]),
+            json!([999]),
+            json!([1, 2]),
+            json!([1, 2, 3, 4]),
+            json!({"a":1,"b":2}),
+            json!("ab"),
+        ] {
+            for a in [json!([]), json!([2]), json!([1, 2])] {
+                same_projection(&v, &json!({"a":a,"rows":rows})).await;
+            }
+        }
+        same_projection(&v, &json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn counted_paths_follow_full_ancestors_and_frame_reuse() {
+    let rows = json!({"type":"array","rules":"min=1"});
+    let group = json!({"fields":{
+        "details":{"fields":{"rows":rows}},
+        "copy":{"type":"array","rules":"eq_field=details.rows"}
+    }});
+    let v = Validator::with_schema(schema(json!({
+        "a":group,
+        "b":group,
+        "b_size":{"type":"object","rules":"eq_field=b.details"},
+        "c":{"type":"array","fields":group["fields"]},
+        "copy":{"type":"array","rules":"eq_field=a.details.rows"},
+        "literal.rows":rows,
+        "note":{"rules":"required_if(literal.rows=2)"}
+    })));
+    let one = json!({"copy":[2],"details":{"rows":[999]}});
+    let two = json!({"copy":[3,4],"details":{"rows":[1,2]}});
+    let mut data = json!({
+        "a":one, "b":two, "b_size":{"rows":[1,2]},
+        "c":[two,one], "copy":[2], "literal.rows":[1,2],"note":"ok"
+    });
+    v.check_map(&data).await.unwrap();
+    same_projection(&v, &data).await;
+    data["a"]["details"]["rows"] = json!([1, 2]);
+    data["b"]["details"]["rows"] = json!([999]);
+    data["note"] = Json::Null;
+    data["c"][1]["copy"] = json!([1, 2]);
+    assert_eq!(
+        v.check_map(&data)
+            .await
+            .unwrap_err()
+            .fields()
+            .unwrap()
+            .len(),
+        5
+    );
+    same_projection(&v, &data).await;
+}
+
+#[tokio::test]
+async fn sibling_length_never_hides_element_reads_or_invalid_input() {
+    let v = Validator::with_schema(schema(json!({
+        "rows":{"type":"array","rules":"max=1|distinct"},
+        "note":{"rules":"required_if(rows=2)"}
+    })))
+    .alias("distinct", "unique")
+    .unwrap();
+    let data = json!({"rows":[1,1],"note":"ok"});
+    v.check_map(&data).await.unwrap_err();
+    same_projection(&v, &data).await;
+
+    let v = Validator::with_schema(schema(json!({
+        "rows":{"type":"array","rules":"required"},
+        "note":{"rules":"required_if(rows=2)"}
+    })));
+    for raw in [r#"{"rows":[1,2,{"k":1,"k":2}]}"#, r#"{"rows":[1,2,1e400]}"#] {
+        let data = RawValue::from_string(raw.to_owned()).unwrap();
+        assert!(matches!(
+            v.check_serde(&data).await,
+            Err(Error::InvalidData { .. })
+        ));
+    }
+    #[derive(Serialize)]
+    struct Floats {
+        rows: Vec<f64>,
+    }
+    assert!(matches!(
+        v.check_serde(&Floats {
+            rows: vec![1., f64::NAN]
+        })
+        .await,
+        Err(Error::InvalidData { .. })
+    ));
+}

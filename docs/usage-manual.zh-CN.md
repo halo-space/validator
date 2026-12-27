@@ -75,6 +75,11 @@ struct Settings {
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
 
+### 升级到 0.5.29
+
+- 长度比较只接受非负整数。例如在字符串或集合上使用 `max=-1`、`length(exact=-1)` 会在预检时返回 `Error::InvalidRuleExpression`。如需取消上限，请移除该上限参数或规则。有符号数的 `min=-1` 和字符串的 `eq=-1` 仍然有效。
+- `number`、`numeric` 校验原生浮点数时，NaN 和正负无穷会触发字段错误。`check_serde` 仍在序列化阶段返回 `Error::InvalidData`。`unique` 的浮点去重语义保持不变。
+
 ### 升级到 0.5.28
 
 - 跨字段规则引用的动态 JSON 数字超出 `i128`、`u128` 或有限 `f64` 的相应范围时会返回 `Error::InvalidData`。只校验 `reason` 时，`required_without("amount")` 也会检查 `amount` 的数值范围。
@@ -292,7 +297,7 @@ Validator::with_schema(schema).check_serde(&user).await?;
 
 从 `0.5.14` 起，`check_serde` 在一次 Serde 遍历中按 Schema 保留需要的数据。大型对象里有许多未声明字段时，可以减少临时内存。未声明字段仍会执行其 `Serialize` 实现，重复键、非有限浮点数、深度超限或序列化错误仍会导致 `Error::InvalidData`。即使开启 `fail_fast(true)`，也会在运行规则前检查输入。已有 `serde_json::Value` 时可直接使用 `check_map`。
 
-从 `0.5.18` 起，内置跨字段规则只要求完整保留其引用的目标。例如 `name` 使用 `eq_field=copy` 时，同级数组 `rows` 仍能按子字段筛选。自定义规则可能读取任意同级字段，因此其所在作用域仍会保留所有已声明字段的完整值。
+内置跨字段规则按实际读取需求保留目标值。例如 `name` 使用 `eq_field=copy` 时，同级数组 `rows` 仍能按子字段筛选。自定义规则可能读取任意同级字段，因此其所在作用域仍会保留所有已声明字段的完整值。
 
 使用 `serde(flatten)` 或 `serde(rename)` 时，请确保同一对象内的 JSON 键唯一。从 `0.5.10` 起，`check_serde` 遇到重复键会返回 `Error::InvalidData`。请直接传入原始对象，`check_map` 无法发现转换成 JSON 值时已被覆盖的字段。
 
@@ -432,7 +437,9 @@ async fn main() -> Result<(), Error> {
 
 根节点为第 0 层。每进入一个嵌套结构体或 Schema 子对象增加一层，集合中的对象也只增加一层。兄弟节点互不影响。`Config::depth(8)` 允许进入 8 层，默认值和硬上限均为 32，设置为 0 只允许根作用域。结构体校验遇到超限子节点返回 `Error::InvalidData`，缺失或未选中的子节点不占层数。Schema 会在编译时检查所有声明的子作用域，包括空的 `fields`，超限返回 `Error::InvalidSchema`。
 
-从 `0.5.27` 起，像 `{"type":"array","rules":"min=1"}` 这样只读长度的字段可以在 `check_serde` 中逐项检查并计数，省去完整 JSON 数组的存储。不要为了提速删掉业务需要的 `fields` 或 `unique`。同级引用、扩展规则和需要读取元素的校验会自动保留所需数据。`f32` 和 `f64` Map 键均沿用 `serde_json` 的十进制拼写。
+从 `0.5.29` 起，若 `rows` 声明为 `{"type":"array","rules":"min=1"}`，同级字段使用 `required_with=rows` 或 `required_if(rows=2)` 时，`check_serde` 可直接复用数组计数。每个元素仍会经过序列化和输入检查。需要校验子字段、去重或使用扩展规则时，保留原有写法即可，校验器会自动保留所需数据。`check_map` 始终读取原数组。
+
+`ip`、`ipv4` 和 `ipv6` 可直接校验 `IpAddr`、`Ipv4Addr`、`Ipv6Addr` 及其 `Option` 包装，无需提前调用 `to_string()`。普通字符串继续按原规则解析。`f32` 和 `f64` Map 键均沿用 `serde_json` 的十进制拼写。
 
 `check_serde` 需要先序列化输入。为防止极深的输入在校验前耗尽栈，序列化适配器另设 128 层调用上限，计入容器、可选值等包装层。仅在适配器接收到序列化调用时计数，自定义实现内部的递归由实现者负责。
 

@@ -7,7 +7,7 @@ use crate::rules::Handler;
 
 #[derive(Clone)]
 pub(crate) enum Entry {
-    Rule { handler: Handler, extension: bool },
+    Rule(Handler),
     Alias(Vec<Expr>),
 }
 
@@ -44,13 +44,9 @@ impl Registry {
 
     #[cfg(feature = "format")]
     pub(crate) fn cache(&mut self, capacity: usize) {
-        if let Some(Entry::Rule { handler, .. }) = self.values.get_mut("regex") {
+        if let Some(Entry::Rule(handler)) = self.values.get_mut("regex") {
             *handler = Handler::regex(capacity);
         }
-    }
-
-    pub(crate) fn handler(&mut self, name: String, handler: Handler) -> Result<(), Error> {
-        self.insert(name, handler, false)
     }
 
     // Public extensions may consult any sibling, even with a plain signature.
@@ -60,15 +56,15 @@ impl Registry {
         name: impl Into<String>,
         rule: R,
     ) -> Result<(), Error> {
-        self.insert(name.into(), Handler::Erased(Arc::new(rule)), true)
+        self.handler(name.into(), Handler::Erased(Arc::new(rule)))
     }
 
-    fn insert(&mut self, name: String, handler: Handler, extension: bool) -> Result<(), Error> {
+    pub(crate) fn handler(&mut self, name: String, handler: Handler) -> Result<(), Error> {
         validate_name(&name).map_err(|name| Error::InvalidRuleName { name })?;
         if self.contains(&name) {
             return Err(Error::DuplicateName { name });
         }
-        self.values.insert(name, Entry::Rule { handler, extension });
+        self.values.insert(name, Entry::Rule(handler));
         Ok(())
     }
 
@@ -100,9 +96,7 @@ impl Registry {
         self.values
             .iter()
             .chain(self.shared.into_iter().flatten())
-            .filter_map(|(name, entry)| {
-                matches!(entry, Entry::Rule { .. }).then_some(name.as_str())
-            })
+            .filter_map(|(name, entry)| matches!(entry, Entry::Rule(_)).then_some(name.as_str()))
     }
 
     #[cfg(test)]
@@ -143,13 +137,7 @@ mod tests {
         let registry = Registry::new().unwrap();
         for name in registry.rule_names() {
             assert!(
-                !matches!(
-                    registry.get(name),
-                    Some(Entry::Rule {
-                        handler: Handler::Erased(_),
-                        ..
-                    })
-                ),
+                !matches!(registry.get(name), Some(Entry::Rule(Handler::Erased(_)))),
                 "{name}"
             );
         }

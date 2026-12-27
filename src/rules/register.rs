@@ -88,7 +88,36 @@ macro_rules! handlers {
     };
 }
 
+// How much of a declared array a rule can observe, including its targets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Read {
+    Length,
+    Value,
+    Scope,
+}
+
 impl Handler {
+    pub(crate) fn read(&self) -> Read {
+        match self {
+            Self::Required
+            | Self::IsDefault
+            | Self::Length
+            | Self::Min
+            | Self::Max
+            | Self::Range
+            | Self::Eq
+            | Self::Ne
+            | Self::Gt
+            | Self::Gte
+            | Self::Lt
+            | Self::Lte
+            | Self::Condition(_)
+            | Self::Relation(_) => Read::Length,
+            Self::Erased(_) => Read::Scope,
+            _ => Read::Value,
+        }
+    }
+
     pub(crate) fn schema_signature(&self) -> crate::Signature {
         // Only native SystemTime can compare against the captured clock.
         // Even an untyped JSON field must supply an explicit bound.

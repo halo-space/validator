@@ -679,6 +679,9 @@ async fn publication_identifiers_bound_lengths_and_keep_separator_limits() {
 #[tokio::test]
 async fn utf8_length_bounds_match_scalar_counts_on_all_input_routes() {
     let v = Validator::new();
+    let negative = format!("lt={}", i128::MIN);
+    // The same literal is a valid signed number but never a valid length.
+    assert!(v.value(&0i128, &negative).await.unwrap_err().is_failed());
     for s in [
         "",
         "a",
@@ -700,7 +703,8 @@ async fn utf8_length_bounds_match_scalar_counts_on_all_input_routes() {
             (format!("gte={}", n + 1), false),
             (format!("lte={}", n + 1), true),
             (format!("gt={}", i128::MAX), false),
-            (format!("lt={}", i128::MIN), false),
+            ("lt=0".to_owned(), false),
+            (negative.clone(), false),
             ("min=3".to_owned(), n >= 3),
             ("max=64".to_owned(), n <= 64),
         ] {
@@ -715,6 +719,13 @@ async fn utf8_length_bounds_match_scalar_counts_on_all_input_routes() {
                 schema.check_map(&input).await,
                 schema.check_serde(&input).await,
             ] {
+                if rule == negative {
+                    assert!(
+                        matches!(result, Err(Error::InvalidRuleExpression { .. })),
+                        "{result:?}"
+                    );
+                    continue;
+                }
                 assert_eq!(result.is_ok(), pass, "{rule} for {n} scalars: {result:?}");
                 if let Err(err) = result {
                     assert!(err.fields().is_some(), "{err:?}");

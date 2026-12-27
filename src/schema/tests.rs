@@ -46,3 +46,24 @@ fields:
 
     assert!(matches!(error, crate::Error::InvalidSchema { .. }));
 }
+
+#[test]
+fn fingerprint_keeps_typed_delimiters_and_utf8_byte_lengths() {
+    let node = serde_json::json!({"中": ["x;}", null, true, -10], "a": {"x:y":false}});
+    assert_eq!(
+        super::fingerprint(&node),
+        "object{1:aobject{3:x:ybool:false;};3:中array[string:3:x;};null;bool:true;number:-10;];}"
+    );
+    let a = Schema::from_json(
+        r#"{"fields":{"z":{"rules":["required","ascii"]},"中":{"type":"string"}}}"#,
+    )
+    .unwrap();
+    let b = Schema::from_yaml("fields:\n  中: {type: string}\n  z: {rules: [required, ascii]}")
+        .unwrap();
+    let different = Schema::from_json(
+        r#"{"fields":{"中":{"type":"string"},"z":{"rules":["ascii","required"]}}}"#,
+    )
+    .unwrap();
+    assert_eq!(a, b);
+    assert_ne!(a, different);
+}

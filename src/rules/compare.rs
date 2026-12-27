@@ -84,9 +84,8 @@ pub(super) fn validate_equality(field: &Field<'_>, rule: &str) -> Result<(), Err
             |_| Ok(()),
         ),
         Kind::Bool => parse_limit("value", value, |value| value.parse::<bool>(), "boolean"),
-        Kind::Vec | Kind::Array | Kind::Slice | Kind::Map | Kind::Int(_) => {
-            signed_limit(field, "value").map(|_| ())
-        }
+        Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => validate_length(field, "value"),
+        Kind::Int(_) => signed_limit(field, "value").map(|_| ()),
         Kind::Uint(_) => unsigned_limit(field, "value").map(|_| ()),
         Kind::Float(FloatKind::F32) => f32_limit(field, "value").map(|_| ()),
         Kind::Float(FloatKind::F64) => f64_limit(field, "value").map(|_| ()),
@@ -102,9 +101,10 @@ pub(super) fn validate_satisfies(field: &Field<'_>, name: &str) -> Result<(), Er
             None if name == "value" => Ok(()),
             None => Err(missing_limit(name)),
         },
-        Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map | Kind::Int(_) => {
-            signed_limit(field, name).map(|_| ())
+        Kind::String | Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
+            validate_length(field, name)
         }
+        Kind::Int(_) => signed_limit(field, name).map(|_| ()),
         Kind::Uint(_) => unsigned_limit(field, name).map(|_| ()),
         Kind::Float(FloatKind::F32) => f32_limit(field, name).map(|_| ()),
         Kind::Float(FloatKind::F64) => f64_limit(field, name).map(|_| ()),
@@ -335,6 +335,19 @@ fn ordering_satisfies(ordering: Ordering, relation: Relation) -> bool {
         Relation::Lt => ordering == Ordering::Less,
         Relation::Lte => matches!(ordering, Ordering::Less | Ordering::Equal),
     }
+}
+
+// Validate the domain during typed preflight, without changing the shared
+// parsed limit. A dynamic plan may see an integer on the next call.
+fn validate_length(field: &Field<'_>, name: &str) -> Result<(), Error> {
+    if signed_limit(field, name)? < 0 {
+        return Err(invalid_limit(
+            name,
+            field.params().text(name).unwrap_or_default(),
+            "non-negative length",
+        ));
+    }
+    Ok(())
 }
 
 fn signed_limit(field: &Field<'_>, name: &str) -> Result<i128, Error> {

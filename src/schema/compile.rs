@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value as JsonValue;
 
 use crate::core::{Context, Group, Registry, Signature};
+use crate::rules::Read;
 use crate::target::FieldTarget;
 use crate::{Error, FieldError, Params};
 
@@ -71,14 +72,33 @@ pub(super) struct Scope {
 // may inspect any declared sibling, even with a plain value signature.
 #[derive(Default)]
 struct Dependencies<'a> {
-    extension: bool,
+    full: bool,
     siblings: BTreeSet<&'a str>,
     paths: BTreeMap<String, Path>,
 }
 
 impl Scope {
     fn compile(fields: &BTreeMap<String, FieldDef>, registry: &Registry) -> Result<Self, Error> {
-        Self::compile_with_paths(fields, registry, BTreeMap::new())
+        let mut root = Self::compile_with_paths(fields, registry, BTreeMap::new())?;
+        root.bind_counts();
+        Ok(root)
+    }
+
+    // Parent rules can force descendants to retain full data. Resolve each
+    // array path once, after every scope has applied those requirements.
+    fn bind_counts(&mut self) {
+        for (_, path) in &mut self.paths {
+            if path.ty == Some(Type::Array) {
+                path.counted = counted(&self.fields, &path.segments);
+            }
+        }
+        for (_, node) in &mut self.fields {
+            if node.projection == Projection::Fields
+                && let Fields::Declared(scope) = &mut node.children
+            {
+                scope.bind_counts();
+            }
+        }
     }
 
     fn compile_with_paths(
@@ -95,7 +115,7 @@ impl Scope {
 
         // Apply after binding the entire scope, including forward references
         // and dependencies reached through aliases or alternatives.
-        if dependencies.extension {
+        if dependencies.full {
             for (_, node) in &mut nodes {
                 node.projection = Projection::Full;
             }
@@ -104,7 +124,9 @@ impl Scope {
                 retain(&mut nodes, name, &[]);
             }
             for path in dependencies.paths.values() {
-                if let Some((first, rest)) = path.segments.split_first() {
+                if path.ty != Some(Type::Array)
+                    && let Some((first, rest)) = path.segments.split_first()
+                {
                     retain(&mut nodes, first, rest);
                 }
             }
@@ -115,6 +137,23 @@ impl Scope {
             items,
         })
     }
+}
+
+fn counted(mut fields: &[(String, Node)], segments: &[String]) -> bool {
+    for segment in segments {
+        let index = fields
+            .binary_search_by(|(key, _)| key.cmp(segment))
+            .expect("validated sibling path");
+        let node = &fields[index].1;
+        match node.projection {
+            Projection::Full => return false,
+            Projection::Count => return true,
+            Projection::Fields => {
+                fields = &node.children.declared().expect("projected fields").fields
+            }
+        }
+    }
+    false
 }
 
 // Only the terminal value needs its complete contents. Ancestors retain
@@ -167,27 +206,15 @@ impl Node {
             &field.exprs,
             registry,
             item_fields.is_some(),
-            |name, signature, params, extension| {
-                dependencies.extension |= extension;
-                // Array positions and length survive projection. Only keyed
-                // unique reads fields whose paths the compiler has verified.
-                project_items &= matches!(
-                    name,
-                    "required"
-                        | "isdefault"
-                        | "length"
-                        | "min"
-                        | "max"
-                        | "range"
-                        | "eq"
-                        | "ne"
-                        | "gt"
-                        | "gte"
-                        | "lt"
-                        | "lte"
-                ) || (item_fields.is_some()
-                    && name == "unique"
-                    && signature.item_fields(params).is_some());
+            |name, signature, params, read| {
+                // Extensions can observe any sibling. A future field rule must
+                // explicitly opt into length-only reads before projecting.
+                dependencies.full |=
+                    read == Read::Scope || (signature.requires_fields() && read != Read::Length);
+                project_items &= read == Read::Length
+                    || (item_fields.is_some()
+                        && name == "unique"
+                        && signature.item_fields(params).is_some());
                 dynamic_targets |= bind_targets(
                     name,
                     signature,
@@ -254,7 +281,9 @@ fn bind_targets<'a>(
                 dependencies.paths.entry(target.to_owned()).or_insert(path);
             } else if let Some((key, field)) = fields.get_key_value(target) {
                 // Conditions take literal names, including any dots.
-                if field.fields.is_declared() || field.ty == Some(Type::Array) {
+                // Arrays preserve length and emptiness under either projection.
+                // Object length still depends on undeclared keys.
+                if field.fields.is_declared() && field.ty != Some(Type::Array) {
                     dependencies.siblings.insert(key);
                 }
                 dynamic |= field.ty.is_none();
@@ -291,6 +320,7 @@ fn bind_targets<'a>(
 
 pub(super) struct Path {
     pub(super) segments: Vec<String>,
+    pub(super) counted: bool,
     pub(super) ty: Option<Type>,
 }
 
@@ -304,6 +334,7 @@ impl Path {
             })?;
             return Ok(Self {
                 segments: vec![name.to_owned()],
+                counted: false,
                 ty: field.ty,
             });
         }
@@ -339,6 +370,10 @@ impl Path {
             fields = children;
         }
 
-        Ok(Self { segments, ty })
+        Ok(Self {
+            segments,
+            ty,
+            counted: false,
+        })
     }
 }

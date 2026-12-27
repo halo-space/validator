@@ -65,7 +65,7 @@ Schema 面向 JSON/YAML 数据。它支持把 `datetime` 当成字符串规则�
 
 JSON 整数超出常规 `i64`、`u64` 范围时，请在应用中启用 `serde_json/arbitrary_precision` 后再解析输入。校验库保留调用方的依赖配置。比较和 `unique` 按整数精度处理，支持到 `i128` 和 `u128`。待校验的整数超出支持范围，或浮点数的指数导致 `f64` 溢出时，返回 `Error::InvalidData`。已经舍入成浮点数的输入无法恢复原始整数。
 
-Schema 类型名与校验规则名属于不同命名空间。`type: float` 声明字段的数据类型；`number` 是校验谓词，不是类型名。`number` 接受原生数值，以及只包含 ASCII 数字的字符串，例如 `"12345"`，但不接受正负号和小数点。`numeric` 同样接受原生数值，它的字符串形式还可以包含前导正负号和小数部分，例如 `"-12.5"`。因此 `number` 可以写在 `rules` 中，但不能写成 Schema `type`。
+`type: float` 用于声明浮点类型。`number` 和 `numeric` 是写在 `rules` 中的校验规则，都接受整数和有限浮点数。对于字符串，`number` 只接受 ASCII 数字，例如 `"12345"`。`numeric` 还允许前导正负号和小数部分，例如 `"-12.5"`。
 
 `type: array` 下的 `fields` 描述对象元素，可以直接按元素字段去重：
 

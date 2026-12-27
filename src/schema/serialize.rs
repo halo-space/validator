@@ -42,7 +42,9 @@ impl<'a> Plan<'a> {
     pub(super) fn field(self, key: &str) -> Self {
         let scope = match self {
             Self::Object(scope) => scope,
-            Self::Count => return Self::Discard,
+            // A map supplied in place of an array must keep its keys for
+            // sibling presence and length checks until the type error is emitted.
+            Self::Count => return Self::Full,
             _ => return self,
         };
         // Most rows have a handful of fields. Equality can reject different

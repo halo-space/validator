@@ -51,6 +51,9 @@ struct Labels {
 // Budgets leave headroom for platform and standard-library differences.
 #[tokio::test(flavor = "current_thread")]
 async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
+    #[cfg(feature = "network")]
+    native_ip_budgets().await;
+    schema_budgets();
     check_lookup_budgets().await;
     text_budgets().await;
     execution_budgets().await;
@@ -335,6 +338,29 @@ async fn serde_budgets() {
         "{tiny:?} -> {large:?}"
     );
     assert!(large.1 < 4096, "{large:?}");
+    #[derive(serde::Serialize)]
+    struct Referenced {
+        rows: Vec<f32>,
+        note: &'static str,
+    }
+    let batch = Referenced {
+        rows: vec![1.25; 100_000],
+        note: "ok",
+    };
+    for rule in [
+        "required_with=rows",
+        "required_if(rows=100000)",
+        "required|present",
+    ] {
+        let v = validator(json!({
+            "rows":{"type":"array","rules":"min=1"},
+            "note":{"type":"string","rules":rule}
+        }))
+        .alias("present", "required_with=rows")
+        .unwrap();
+        let cost = counts(&v, &batch).await;
+        assert!(cost.1 < 4096, "{rule}: {cost:?}");
+    }
     // A dynamic field must still materialize its values. Keep measuring the
     // decimal conversion cost independently from the count-only path.
     let array = validator(json!({"x":{"rules":"min=1"}}));
@@ -416,8 +442,15 @@ async fn serde_budgets() {
     // Dev builds unify serde_json/arbitrary_precision, so every retained
     // integer also owns its decimal text. A larger discarded string must
     // add no allocations or bytes to either projection.
-    assert!(selected.0 < 3300, "{selected:?}");
-    assert!(retained.0 < 10000, "{retained:?}");
+    // One JSON object per row plus the root. With preserve_order enabled
+    // serde_json also allocates a separate key index for each object.
+    let mut object = serde_json::Map::new();
+    let key = String::from("id");
+    ALLOC.store(0, Relaxed);
+    object.insert(key, serde_json::Value::Null);
+    let index_cost = ALLOC.load(Relaxed).saturating_sub(1) * (payload.rows.len() + 1);
+    assert!(selected.0 < 3300 + index_cost, "{selected:?}");
+    assert!(retained.0 < 10000 + index_cost, "{retained:?}");
     #[cfg(feature = "format")]
     let regex = {
         let v = validator(json!({
@@ -626,4 +659,43 @@ async fn execution_budgets() {
         let bytes = BYTES.load(Relaxed);
         assert!(bytes < 4096, "{bytes}");
     }
+}
+
+#[cfg(feature = "network")]
+async fn native_ip_budgets() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    async fn check<T: Value>(value: T, rule: &str) {
+        let plan = Validator::new().compile::<T>(rule).unwrap();
+        plan.check(&value).await.unwrap();
+        ALLOC.store(0, Relaxed);
+        BYTES.store(0, Relaxed);
+        for _ in 0..32 {
+            plan.check(&value).await.unwrap();
+        }
+        let cost = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+        assert_eq!(cost, (0, 0), "{rule}");
+    }
+    check(Ipv4Addr::LOCALHOST, "ipv4,ip").await;
+    check(Ipv6Addr::LOCALHOST, "ipv6,ip").await;
+    check(IpAddr::V4(Ipv4Addr::LOCALHOST), "ip,ipv4").await;
+    check(Some(IpAddr::V6(Ipv6Addr::LOCALHOST)), "ip,ipv6").await;
+}
+
+fn schema_budgets() {
+    const N: usize = 1000;
+    let fields = (0..N)
+        .map(|i| {
+            (
+                format!("f{i}"),
+                json!({"type":"string","rules":"required,min=2"}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let text = json!({"fields":fields}).to_string();
+    ALLOC.store(0, Relaxed);
+    BYTES.store(0, Relaxed);
+    let schema = Schema::from_json(&text).unwrap();
+    let cost = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+    assert!(cost.0 < 20 * N, "schema parse: {cost:?}");
+    drop(std::hint::black_box(schema));
 }

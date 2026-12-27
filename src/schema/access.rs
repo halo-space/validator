@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::core::{Access, FieldRef};
 
-use super::compile::{Node, Scope};
+use super::compile::{Node, Projection, Scope};
 use super::path::resolve;
 use super::value::Field;
 
@@ -17,6 +17,7 @@ type Page<'a> = OnceLock<Box<[OnceLock<Field<'a>>; PAGE]>>;
 
 pub(super) struct Row<'a> {
     scope: &'a Scope,
+    pub(super) projected: bool,
     object: Option<&'a Map<String, Value>>,
     // Access::field lends stable references, including across awaits.
     // Keep the first four distinct siblings inline.
@@ -25,17 +26,19 @@ pub(super) struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
-    pub(super) fn new(scope: &'a Scope) -> Self {
+    pub(super) fn new(scope: &'a Scope, projected: bool) -> Self {
         Self {
             scope,
+            projected,
             object: None,
             inline: Default::default(),
             rest: OnceLock::new(),
         }
     }
 
-    pub(super) fn reset(&mut self, scope: &'a Scope) {
+    pub(super) fn reset(&mut self, scope: &'a Scope, projected: bool) {
         self.scope = scope;
+        self.projected = projected;
         self.object = None;
         self.rest.take();
     }
@@ -62,9 +65,17 @@ impl<'a> Row<'a> {
         from: usize,
     ) -> impl Iterator<Item = (&'a str, &'a Node, Field<'a>)> {
         let object = self.object.expect("loaded row");
-        self.scope.fields[from..].iter().map(move |(name, field)| {
-            (name.as_str(), field, Field::new(object.get(name), field.ty))
-        })
+        self.scope.fields[from..]
+            .iter()
+            .map(move |(name, field)| (name.as_str(), field, self.direct(object.get(name), field)))
+    }
+
+    fn direct(&self, value: Option<&'a Value>, node: &Node) -> Field<'a> {
+        Field::new(
+            value,
+            node.ty,
+            self.projected && node.projection == Projection::Count,
+        )
     }
 
     fn position(&self, name: &str) -> Option<usize> {
@@ -83,10 +94,17 @@ impl<'a> Row<'a> {
         let object = self.object.expect("loaded row");
         let paths = &self.scope.paths;
         if let Some((key, path)) = paths.get(index) {
-            return (key, Field::new(resolve(object, &path.segments), path.ty));
+            return (
+                key,
+                Field::new(
+                    resolve(object, &path.segments),
+                    path.ty,
+                    self.projected && path.counted,
+                ),
+            );
         }
         let (key, field) = &self.scope.fields[index - paths.len()];
-        (key, Field::new(object.get(key), field.ty))
+        (key, self.direct(object.get(key), field))
     }
 
     fn get(&self, name: &str) -> Option<&Field<'a>> {

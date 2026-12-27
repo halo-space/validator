@@ -73,6 +73,26 @@ async fn main() {
     )
     .await;
 
+    #[derive(Serialize)]
+    struct Batch {
+        rows: Vec<f32>,
+        note: &'static str,
+    }
+    let batch = Batch {
+        rows: vec![1.25; 100_000],
+        note: "ok",
+    };
+    for (name, rule) in [
+        ("array/sibling/none", "required"),
+        ("array/sibling/presence", "required_with=rows"),
+        ("array/sibling/length", "required_if(rows=100000)"),
+    ] {
+        let schema = validator(json!({
+            "rows":{"type":"array","rules":"min=1"},
+            "note":{"type":"string","rules":rule}
+        }));
+        measure(name, &batch, &schema, 16).await;
+    }
     let dynamic = validator(json!({"x":{"rules":"min=1"}}));
     measure(
         "array/f32/dynamic",

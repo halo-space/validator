@@ -143,6 +143,13 @@ pub trait Value: Sync {
         !self.required()
     }
 
+    // Native addresses can be checked without formatting and parsing text.
+    #[cfg(feature = "network")]
+    #[doc(hidden)]
+    fn __ip(&self) -> Option<std::net::IpAddr> {
+        None
+    }
+
     /// Exposes this value as text when supported.
     fn string(&self) -> Option<Cow<'_, str>> {
         None
