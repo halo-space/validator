@@ -1,5 +1,6 @@
 use std::fmt::{self, Write as _};
 
+use crate::core::Context;
 use crate::{Error, FieldError, Kind, Namespace, Params};
 
 // Keep Rust paths intact for selectors and sibling access. The root renders
@@ -21,6 +22,15 @@ impl<'a> FieldTarget<'a> {
 
     pub fn field_name(&self) -> &str {
         self.field_name
+    }
+
+    pub(crate) fn namespace(self, context: &Context<'_>) -> Namespace {
+        // Brackets in a literal Schema field name do not denote a tuple.
+        Namespace::new(join(
+            self.type_name,
+            self.field_name,
+            context.names.is_some(),
+        ))
     }
 
     pub(crate) fn value() -> Self {
@@ -70,16 +80,15 @@ impl Path {
 }
 
 pub(crate) fn field_error(
+    context: &Context<'_>,
     target: FieldTarget<'_>,
     kind: Kind,
     rule: &str,
     reason: &str,
     params: Params,
 ) -> FieldError {
-    let namespace = Namespace::new(namespace_for(target.type_name, target.field_name));
-
     FieldError::new(
-        namespace,
+        target.namespace(context),
         target.field_name.to_owned(),
         kind,
         rule.to_owned(),
@@ -107,12 +116,18 @@ pub(crate) fn push_nested_errors(
 }
 
 pub(crate) fn namespace_for(type_name: &str, field_name: &str) -> String {
+    join(type_name, field_name, true)
+}
+
+fn join(type_name: &str, field_name: &str, rust: bool) -> String {
     if type_name.is_empty() {
         return field_name.to_owned();
     }
     let mut path = String::with_capacity(type_name.len() + 1 + field_name.len());
     path.push_str(type_name);
-    path.push('.');
+    if !rust || !field_name.starts_with('[') {
+        path.push('.');
+    }
     path.push_str(field_name);
     path
 }

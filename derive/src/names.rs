@@ -3,19 +3,22 @@ use std::collections::BTreeMap;
 use proc_macro2::TokenStream;
 use syn::{Attribute, Expr, Field, Lit, LitStr, Meta, Token, Type, punctuated::Punctuated};
 
-use super::ident::canonical;
 use super::model::{DiveAttr, RuleAttr};
 use super::types::{collection_item, first_type_argument, is_option, map_key, map_value};
 
 #[derive(Default)]
-struct Options {
-    rename: Option<LitStr>,
+pub(super) struct Options {
+    pub rename: Option<LitStr>,
+    pub tag: Option<LitStr>,
+    pub content: Option<LitStr>,
+    pub untagged: bool,
     flatten: bool,
-    skip: bool,
+    pub skip: bool,
+    conditional: bool,
 }
 
 impl Options {
-    fn parse(attrs: &[Attribute], key: &str) -> syn::Result<Self> {
+    pub fn parse(attrs: &[Attribute], key: &str) -> syn::Result<Self> {
         let mut options = Self::default();
         let parse = Punctuated::<Meta, Token![,]>::parse_terminated;
         for attr in attrs.iter().filter(|a| a.path().is_ident("serde")) {
@@ -24,12 +27,20 @@ impl Options {
                     if let Meta::List(list) = meta {
                         for part in list.parse_args_with(parse)? {
                             if part.path().is_ident("serialize") {
-                                options.set(&part)?;
+                                Self::set(&mut options.rename, &part)?;
                             }
                         }
                     } else {
-                        options.set(&meta)?;
+                        Self::set(&mut options.rename, &meta)?;
                     }
+                } else if meta.path().is_ident("tag") {
+                    Self::set(&mut options.tag, &meta)?;
+                } else if meta.path().is_ident("content") {
+                    Self::set(&mut options.content, &meta)?;
+                } else if meta.path().is_ident("untagged") {
+                    options.untagged = true;
+                } else if meta.path().is_ident("skip_serializing_if") {
+                    options.conditional = true;
                 } else if meta.path().is_ident("flatten") {
                     options.flatten = true;
                 } else if meta.path().is_ident("skip") || meta.path().is_ident("skip_serializing") {
@@ -40,14 +51,14 @@ impl Options {
         Ok(options)
     }
 
-    fn set(&mut self, meta: &Meta) -> syn::Result<()> {
+    fn set(target: &mut Option<LitStr>, meta: &Meta) -> syn::Result<()> {
         let Expr::Lit(expr) = &meta.require_name_value()?.value else {
             return Err(syn::Error::new_spanned(meta, "expected a string literal"));
         };
         let Lit::Str(name) = &expr.lit else {
             return Err(syn::Error::new_spanned(meta, "expected a string literal"));
         };
-        if self.rename.replace(name.clone()).is_some() {
+        if target.replace(name.clone()).is_some() {
             return Err(syn::Error::new_spanned(
                 meta,
                 "duplicate Serde serialization name",
@@ -118,16 +129,25 @@ fn child<'a>(rules: &[RuleAttr], ty: &'a Type) -> Option<&'a Type> {
 pub(super) struct Names<'a> {
     path: &'a TokenStream,
     case: Option<LitStr>,
-    seen: BTreeMap<String, &'a syn::Ident>,
+    seen: BTreeMap<String, proc_macro2::Span>,
+    tag: Option<String>,
     entries: BTreeMap<String, TokenStream>,
     keys: Vec<TokenStream>,
     mapped: bool,
     flat: bool,
+    position: Option<usize>,
 }
 
 impl<'a> Names<'a> {
-    pub fn new(path: &'a TokenStream, attrs: &[Attribute]) -> syn::Result<Self> {
-        let case = Options::parse(attrs, "rename_all")?.rename;
+    pub fn new(
+        path: &'a TokenStream,
+        attrs: &[Attribute],
+        default: Option<&LitStr>,
+        tag: Option<&LitStr>,
+    ) -> syn::Result<Self> {
+        let case = Options::parse(attrs, "rename_all")?
+            .rename
+            .or_else(|| default.cloned());
         if let Some(style) = &case {
             rename("", style)?;
         }
@@ -135,17 +155,24 @@ impl<'a> Names<'a> {
             path,
             mapped: case.is_some(),
             case,
+            tag: tag.map(LitStr::value),
             seen: BTreeMap::new(),
             entries: BTreeMap::new(),
             keys: Vec::new(),
             flat: false,
+            position: Some(0),
         })
     }
 
-    pub fn add(&mut self, field: &'a Field, rules: &[RuleAttr]) -> syn::Result<()> {
+    pub fn add(
+        &mut self,
+        field: &Field,
+        rust: &str,
+        value: &TokenStream,
+        rules: &[RuleAttr],
+        count: usize,
+    ) -> syn::Result<()> {
         let path = self.path;
-        let ident = field.ident.as_ref().expect("named field");
-        let rust = canonical(ident);
         let opts = Options::parse(&field.attrs, "rename")?;
         let nested = child(rules, &field.ty);
         let next = match nested {
@@ -154,58 +181,70 @@ impl<'a> Names<'a> {
             }
             None => quote!(::core::option::Option::None),
         };
+        // Do not execute a serialization predicate during validation.
+        // Positions after a conditional omission are not statically known.
+        if field.ident.is_none() && opts.conditional {
+            self.position = None;
+        }
         let key = if opts.skip {
             quote!(#path::__private::Key::Skip)
+        } else if field.ident.is_none() {
+            if opts.flatten {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    "flatten requires a named field",
+                ));
+            }
+            if count == 1 && self.position.is_some() {
+                // An inline newtype shares its object's keys with the tag
+                // or with a parent that flattens this enum.
+                self.collect(field, value, rules, true);
+                self.flat = self.tag.is_some() && !self.keys.is_empty();
+            }
+            match &mut self.position {
+                None => quote!(#path::__private::Key::Skip),
+                Some(_) if count == 1 => {
+                    quote!(#path::__private::Key::Slot(::core::option::Option::None))
+                }
+                Some(position) => {
+                    let index = format!("[{position}]");
+                    *position += 1;
+                    quote!(#path::__private::Key::Slot(::core::option::Option::Some(#index)))
+                }
+            }
         } else if opts.flatten {
             self.mapped = true;
             self.flat = true;
-            let ty = inner(&field.ty);
-            let (entries, collect) = if map_value(ty).is_some() {
-                (
-                    quote!(&[]),
-                    quote! {
-                        use #path::__private::Flatten as _;
-                        #path::__private::Map(value).register(keys)?;
-                    },
-                )
-            } else if rules.iter().any(|r| matches!(r, RuleAttr::Nested)) {
-                (
-                    quote!(<#ty as #path::__private::Selective>::__NAMES.entries),
-                    quote!(<#ty as #path::__private::Selective>::__keys(value, keys)?;),
-                )
-            } else {
-                // Opaque flattened fields do not acquire a new trait bound.
-                (quote!(&[]), TokenStream::new())
-            };
-            if !collect.is_empty() {
-                self.keys.push(if is_option(&field.ty) {
-                    quote!(if let ::core::option::Option::Some(value) = &self.#ident { #collect })
-                } else {
-                    quote!({ let value = &self.#ident; #collect })
-                });
-            }
+            let entries = self.collect(field, value, rules, false);
             quote!(#path::__private::Key::Flat(#entries))
         } else {
+            let ident = field.ident.as_ref().expect("named field");
             let wire = if let Some(literal) = &opts.rename {
                 self.mapped = true;
                 literal.value()
             } else if let Some(case) = &self.case {
-                rename(&rust, case)?
+                rename(rust, case)?
             } else {
-                rust.clone()
+                rust.to_owned()
             };
-            if let Some(previous) = self.seen.insert(wire.clone(), ident) {
+            if self.tag.as_ref() == Some(&wire) {
+                return Err(syn::Error::new(
+                    ident.span(),
+                    format!("serialized field {wire:?} conflicts with enum tag"),
+                ));
+            }
+            if let Some(previous) = self.seen.insert(wire.clone(), ident.span()) {
                 let mut error = syn::Error::new(
                     ident.span(),
                     format!("duplicate serialized field name {wire:?}"),
                 );
-                error.combine(syn::Error::new(previous.span(), "first mapped here"));
+                error.combine(syn::Error::new(previous, "first mapped here"));
                 return Err(error);
             }
             quote!(#path::__private::Key::Field(#wire))
         };
         self.entries.insert(
-            rust.clone(),
+            rust.to_owned(),
             quote! {
                 #path::__private::Entry { rust: #rust, key: #key, child: #next }
             },
@@ -213,11 +252,45 @@ impl<'a> Names<'a> {
         Ok(())
     }
 
-    pub fn generate(
-        self,
-        ty: &syn::Ident,
-        generic: bool,
-    ) -> (TokenStream, TokenStream, TokenStream) {
+    fn collect(
+        &mut self,
+        field: &Field,
+        value: &TokenStream,
+        rules: &[RuleAttr],
+        inline: bool,
+    ) -> TokenStream {
+        let path = self.path;
+        let ty = inner(&field.ty);
+        let (entries, collect) = if map_value(ty).is_some() {
+            (
+                quote!(&[]),
+                quote! {
+                    use #path::__private::Flatten as _;
+                    #path::__private::Map(value).register(keys)?;
+                },
+            )
+        } else if rules.iter().any(|r| matches!(r, RuleAttr::Nested)) {
+            if inline {
+                (quote!(&[]), quote!(keys.record(value)?;))
+            } else {
+                (
+                    quote!(<#ty as #path::__private::Selective>::__NAMES.entries),
+                    quote!(<#ty as #path::__private::Selective>::__keys(value, keys)?;),
+                )
+            }
+        } else {
+            // Opaque flattened fields do not acquire a new trait bound.
+            return quote!(&[]);
+        };
+        self.keys.push(if is_option(&field.ty) {
+            quote!(if let ::core::option::Option::Some(value) = #value { #collect })
+        } else {
+            quote!({ let value = #value; #collect })
+        });
+        entries
+    }
+
+    pub fn finish(self, ty: &str) -> Metadata {
         let Self {
             path,
             entries,
@@ -226,28 +299,21 @@ impl<'a> Names<'a> {
             flat,
             ..
         } = self;
-        let check = (flat && !generic).then(|| {
-            quote! {
-                const _: () = <#ty as #path::__private::Selective>::__NAMES.check();
-            }
-        });
-        let collect = (!keys.is_empty()).then(|| quote! {
-            fn __keys(&self, keys: &mut #path::__private::Keys) -> ::core::result::Result<(), #path::Error> {
-                #(#keys)*
-                ::core::result::Result::Ok(())
-            }
-        });
         let entries = entries.into_values();
-        let type_name = canonical(ty);
-        let metadata = quote! {
-            const __NAMES: #path::__private::Names = #path::__private::Names {
-                ty: #type_name,
+        Metadata {
+            table: quote!(#path::__private::Names {
+                ty: #ty,
                 entries: &[#(#entries),*],
                 mapped: #mapped,
-            };
-            #collect
-        };
-        let preflight = flat.then(|| quote!(validator.__check_keys(self)?;));
-        (metadata, quote!(#check), quote!(#preflight))
+            }),
+            keys: quote!(#(#keys)*),
+            flat,
+        }
     }
+}
+
+pub(super) struct Metadata {
+    pub table: TokenStream,
+    pub keys: TokenStream,
+    pub flat: bool,
 }

@@ -169,6 +169,7 @@ impl Validator {
     ) -> Result<(), Error> {
         if value.is_none() {
             errors.push(field_error(
+                context,
                 target,
                 Kind::Option,
                 "required",

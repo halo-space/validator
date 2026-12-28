@@ -282,6 +282,24 @@ impl<'a> Selector<'a> {
         (name, Self { path, ..self })
     }
 
+    pub fn root(path: &str) -> &str {
+        segments(path).next().unwrap_or_default()
+    }
+
+    // After a variant name, only a dotted member or a canonical tuple
+    // position can start a field selector.
+    pub fn member(self) -> Option<(&'a str, Self)> {
+        if let Some(path) = self.path.strip_prefix('.') {
+            let (name, rest) = Self { path, ..self }.field();
+            return (!name.is_empty()).then_some((name, rest));
+        }
+        let (_, path) = parse_index(self.path)?;
+        Some((
+            &self.path[..self.path.len() - path.len()],
+            Self { path, ..self },
+        ))
+    }
+
     pub fn done(self) -> bool {
         self.path.is_empty()
     }

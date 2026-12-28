@@ -94,7 +94,7 @@ impl ErrorBuilder<'_, '_> {
             return;
         };
 
-        let namespace = format!("{}.{}", self.valid.type_name, self.field);
+        let namespace = crate::target::namespace_for(self.valid.type_name, &self.field);
         self.valid.errors.push(FieldError::new(
             Namespace::new(namespace),
             self.field,

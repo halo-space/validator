@@ -44,7 +44,7 @@ pub mod __private {
     pub use super::derive::Plan;
     pub use crate::core::{
         Access, Context, FieldRef, Flatten, Inspect, Key, Keys, Map, NameEntry as Entry, Names,
-        Projection, RawParams, Resolve, Segment, Select, Selector, Shape, Spec,
+        Projection, RawParams, Resolve, Segment, Select, Selector, Shape, Spec, Variant,
     };
     pub use crate::target::{FieldTarget, Path};
     pub use crate::traits::Selective;

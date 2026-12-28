@@ -64,6 +64,60 @@ async fn main() -> Result<(), Error> {
   matches the selection. Handwritten `Validate` implementations control their
   own internal execution.
 
+## Enums
+
+Derive `Validate` directly on an enum. Only the active variant prepares parameters and runs its rules. Unit variants have no field rules. The [example](../examples/variants.rs) covers all four shapes.
+
+```rust
+use halo::validator::prelude::*;
+
+#[derive(Validate)]
+#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
+enum Login {
+    Password {
+        #[validate(required)]
+        user_name: String,
+        #[validate(length(min = 8))]
+        password: String,
+    },
+    Guest,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let v = Validator::new();
+    let login = Login::Password {
+        user_name: String::new(),
+        password: "short".into(),
+    };
+    let error = v.partial(&login, ["Password.user_name"]).await.unwrap_err();
+    let fields = error.fields().unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].namespace().as_str(), "userName");
+    assert_eq!(fields[0].struct_namespace().as_str(), "Login.Password.user_name");
+    v.validate(&Login::Guest).await
+}
+```
+
+Use relative Rust paths for `partial`, `except` and `filter`. Select a whole variant with `Password`, a named field with `Password.user_name`, a newtype payload with `Token[0]` or a tuple position with `Pair[1]`. Paths into collections can include variants, as in `events[2].Profile[0].full_name`. An inactive variant, unknown field or invalid position fails selector lookup with `Error::UnknownField`. Filters see the variant before its members.
+
+Cross-field rules refer to siblings in the same variant. Use `nested` on a contained enum and `dive(nested)` for collections. After field rules, the active variant's `#[validate(check = "check")]` callbacks run before enum-level callbacks. Both receive the whole enum and `&mut Valid`. Report relative fields such as `valid.field("user_name")` or `valid.field("[1]")`.
+
+### Serde paths
+
+For `Login.Password.user_name` with serialized names `password` and `userName`, the Rust path remains available through `struct_namespace()`.
+
+| Serde representation | `namespace()` |
+| --- | --- |
+| External tag | `password.userName` |
+| `tag = "type"` | `userName` |
+| `tag = "type", content = "data"` | `data.userName` |
+| `untagged` | `userName` |
+
+Enum-level `rename_all` applies to variants. A field's `rename` overrides the variant's `rename_all`, which takes precedence over enum-level `rename_all_fields`. Only serialization names affect these paths. Newtype payloads omit the outer `[0]` on the wire. An untagged root scalar uses `$value`. Tuple positions account for statically skipped fields. A tuple field with `skip_serializing_if` and subsequent positions retain Rust diagnostics because validation never calls serialization predicates. Internally tagged enums cannot use multi-field tuple variants.
+
+When `#[serde(flatten)]` and `#[validate(nested)]` place an enum in its parent object, only the active variant contributes keys. A nested record or map in an inline newtype shares that key space. A collision with a parent field or internal tag returns `Error::InvalidData`. Use `check_serde` with a bound schema to inspect the output of a custom serializer.
+
 ## Selective Validation
 
 Derived models can validate only part of a value without duplicating their

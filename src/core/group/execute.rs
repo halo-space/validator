@@ -112,6 +112,7 @@ impl Group {
                 }
             };
             errors.push(field_error(
+                context,
                 target.target,
                 value.kind(),
                 step.display.as_deref().unwrap_or(name),

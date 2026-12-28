@@ -56,6 +56,39 @@ async fn main() -> Result<(), Error> {
 - `partial` 和 `except` 提前返回时不检查剩余选择路径。完整遍历仍会报告未知路径。
 - 已经开始的自定义回调会运行到结束。结构体回调上报多个错误时，先按选择范围过滤，再保留第一个匹配的错误。手写 `Validate` 实现内部的提前退出由实现者控制。
 
+## 枚举校验
+
+枚举支持具名、单值、元组和单元变体。普通校验使用 `Validator::new().validate(&value).await`。只对当前变体做参数预检和规则执行，单元变体没有字段规则。完整代码见[枚举示例](../examples/variants.rs)。
+
+| 目标 | Rust 选择器 |
+| --- | --- |
+| 当前变体全部字段 | `Password` |
+| 具名字段 | `Password.user_name` |
+| 单值载荷 | `Token[0]` |
+| 元组第二项 | `Pair[1]` |
+| 集合里的嵌套对象 | `events[2].Profile[0].full_name` |
+
+`partial`、`except` 和 `filter` 继续使用相对 Rust 路径。选中另一变体、未知字段或越界下标时，路径检查返回 `Error::UnknownField`。过滤函数会先收到变体路径，再收到该变体的字段路径。对不存在的 `Option` 内部值，可以按声明检查字段路径。
+
+跨字段规则使用同一变体的字段名，例如 `#[validate(eq_field = "password")]`。枚举作为其他字段时使用 `nested`，集合项使用 `dive(nested)`。枚举自身和单个变体都能添加 `#[validate(check = "check")]`。回调接收整个枚举和 `&mut Valid`，使用当前变体内的相对路径，如 `valid.field("user_name")` 或 `valid.field("[1]")`。字段规则之后先运行变体回调，再运行枚举回调。
+
+### Serde 路径
+
+取 Rust 路径 `Login.Password.user_name`，假设变体改名为 `password`，字段改名为 `userName`。
+
+| Serde 配置 | `namespace()` |
+| --- | --- |
+| 默认外部标签 | `password.userName` |
+| `tag = "type"` | `userName` |
+| `tag = "type", content = "data"` | `data.userName` |
+| `untagged` | `userName` |
+
+`struct_namespace()` 保留完整 Rust 路径。字段的 `rename` 优先于变体的 `rename_all`，后者优先于枚举的 `rename_all_fields`。枚举级 `rename_all` 只改变体名。校验使用序列化方向的名称。
+
+单值变体的外部路径省略外层 `[0]`。无标签根标量的路径为 `$value`。元组变体保留下标，固定跳过的字段不占用序列化位置。遇到元组字段的 `skip_serializing_if` 时，当前项及后续项的错误保留 Rust 路径，校验不会调用序列化谓词。内部标签不支持多字段元组。
+
+通过 `#[serde(flatten)]` 和 `#[validate(nested)]` 将枚举展开到父对象时，只有当前变体会登记键名。若展开的单值变体包含具名对象或 Map，载荷中的键与父字段或内部标签重名时返回 `Error::InvalidData`。需要校验自定义序列化器实际输出的键时，使用绑定 Schema 的 `check_serde`。
+
 ## 选择性校验
 
 derive 模型可以只校验部分字段，不需要复制一套结构体或规则：

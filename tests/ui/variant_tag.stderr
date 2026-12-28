@@ -1,0 +1,5 @@
+error: serialized field "type" conflicts with enum tag
+ --> tests/ui/variant_tag.rs:8:9
+  |
+8 |         kind: String,
+  |         ^^^^

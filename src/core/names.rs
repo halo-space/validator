@@ -1,9 +1,9 @@
 #![allow(missing_docs)]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt::Display;
+mod keys;
 
-use super::{Error, Map, Namespace, selection::segments};
+use super::{Namespace, selection::segments};
+pub use keys::{Flatten, Keys};
 
 pub struct Names {
     pub ty: &'static str,
@@ -20,7 +20,18 @@ pub struct Entry {
 pub enum Key {
     Field(&'static str),
     Flat(&'static [Entry]),
+    Variant(&'static Variant),
+    // Newtypes have no wire index. Tuple indices can shift after a skip.
+    Slot(Option<&'static str>),
     Skip,
+}
+
+// Keep enum-specific metadata out of the common field descriptor.
+pub struct Variant {
+    pub wrapper: Option<&'static str>,
+    pub tag: Option<&'static str>,
+    pub fields: Names,
+    pub skip: bool,
 }
 
 impl Key {
@@ -51,7 +62,7 @@ impl Key {
                 }
                 false
             }
-            Self::Skip => false,
+            Self::Skip | Self::Slot(_) | Self::Variant(_) => false,
         }
     }
 
@@ -68,62 +79,8 @@ impl Key {
                 }
                 false
             }
-            Self::Skip => false,
+            Self::Skip | Self::Slot(_) | Self::Variant(_) => false,
         }
-    }
-}
-
-// Only dynamic keys need storage. Static names include the fields of
-// flattened nested records and are checked during const evaluation.
-pub struct Keys {
-    fixed: &'static [Entry],
-    dynamic: BTreeSet<String>,
-}
-
-impl Keys {
-    pub(crate) fn new(fixed: &'static [Entry]) -> Self {
-        Self {
-            fixed,
-            dynamic: BTreeSet::new(),
-        }
-    }
-
-    fn insert(&mut self, key: String) -> Result<(), Error> {
-        if Key::Flat(self.fixed).contains(&key) || self.dynamic.contains(&key) {
-            return Err(Error::InvalidData {
-                reason: format!("duplicate flattened field {key:?}"),
-            });
-        }
-        self.dynamic.insert(key);
-        Ok(())
-    }
-}
-
-// Use the same Display spelling as Path::key. An opaque map without dive
-// must not acquire a Display bound solely because it uses serde(flatten).
-pub trait Flatten {
-    fn register(self, keys: &mut Keys) -> Result<(), Error>;
-}
-
-impl<T> Flatten for &Map<'_, T> {
-    fn register(self, _: &mut Keys) -> Result<(), Error> {
-        Ok(())
-    }
-}
-
-impl<K: Display, V> Flatten for Map<'_, BTreeMap<K, V>> {
-    fn register(self, keys: &mut Keys) -> Result<(), Error> {
-        self.0
-            .keys()
-            .try_for_each(|key| keys.insert(key.to_string()))
-    }
-}
-
-impl<K: Display, V, S> Flatten for Map<'_, HashMap<K, V, S>> {
-    fn register(self, keys: &mut Keys) -> Result<(), Error> {
-        self.0
-            .keys()
-            .try_for_each(|key| keys.insert(key.to_string()))
     }
 }
 
@@ -138,6 +95,23 @@ impl Names {
     pub const fn check(&self) {
         let mut i = 0;
         while i < self.entries.len() {
+            if let Key::Variant(variant) = self.entries[i].key {
+                let Variant {
+                    fields,
+                    tag,
+                    wrapper,
+                    ..
+                } = variant;
+                fields.check();
+                if let (Some(tag), None) = (tag, wrapper) {
+                    assert!(
+                        !Key::Flat(fields.entries).contains(tag),
+                        "flattened field conflicts with enum tag"
+                    );
+                }
+                i += 1;
+                continue;
+            }
             let mut j = 0;
             while j < i {
                 assert!(
@@ -163,14 +137,41 @@ impl Names {
         }
         let mut scope = Some(self);
         let mut cursor = 0;
-        let mut output = None;
+        let mut output: Option<String> = None;
         let mut start = 0;
         let mut label = None;
         let mut flat = false;
+        let mut positions: Option<&Variant> = None;
+        let mut wrapper_start = 0;
         for part in segments(path) {
             let offset = cursor + usize::from(path[cursor..].starts_with('.'));
             cursor = offset + part.len();
+            let payload = positions.take();
             if part.starts_with('[') {
+                // Only the first index after a variant can be a tuple slot.
+                // Subsequent brackets belong to dives and stay verbatim.
+                if let Some(variant) = payload {
+                    let slot = variant.fields.entry(part)?;
+                    let Key::Slot(index) = slot.key else {
+                        return None;
+                    };
+                    scope = slot.child.map(|next| next());
+                    let output = output.as_mut()?;
+                    if path.len() - offset == field.len() {
+                        start = if index.is_none() {
+                            wrapper_start
+                        } else {
+                            output.len()
+                        };
+                        if index.is_none() && cursor == path.len() {
+                            label = variant.wrapper.map(str::to_owned);
+                        }
+                    }
+                    if let Some(index) = index {
+                        output.push_str(index);
+                    }
+                    continue;
+                }
                 if let Some(output) = &mut output {
                     if flat && let Some(key) = map_key(part) {
                         append(output, &key);
@@ -201,6 +202,24 @@ impl Names {
             flat = false;
             let name = match key {
                 Some(Key::Field(name)) => *name,
+                Some(Key::Variant(variant)) => {
+                    let Variant {
+                        fields,
+                        wrapper,
+                        skip,
+                        ..
+                    } = *variant;
+                    if *skip {
+                        return None;
+                    }
+                    positions = Some(variant);
+                    scope = Some(fields);
+                    wrapper_start = if wrapper.is_some() { output.len() } else { 0 };
+                    if let Some(name) = wrapper {
+                        append(output, name);
+                    }
+                    continue;
+                }
                 Some(Key::Flat(_)) if cursor != path.len() => {
                     flat = true;
                     continue;
@@ -214,7 +233,10 @@ impl Names {
             }
             append(output, name);
         }
-        let output = output?;
+        let mut output = output?;
+        if output.is_empty() {
+            output.push_str("$value");
+        }
         let field = label.unwrap_or_else(|| output[start..].trim_start_matches('.').to_owned());
         Some(Box::new(External {
             namespace: Namespace::new(output),

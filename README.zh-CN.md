@@ -61,6 +61,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 使用 Serde 的 `rename`、`rename_all` 或 `flatten` 时，错误可以直接返回给客户端。用 `namespace()` 读取对外路径，用 `struct_namespace()` 排查 Rust 字段。详见[字段名称和错误路径](docs/errors.zh-CN.md#字段名称和错误路径)。
 
+[枚举校验](docs/guide.zh-CN.md#枚举校验)也使用 `#[derive(Validate)]`，只执行当前变体的规则。选择器写作 `Password.user_name` 或 `Pair[1]`。见[可运行示例](examples/variants.rs)。
+
 ## 从 0.4 迁移
 
 - 将根级类型导入和 `halo::prelude::*` 改为 `use halo::validator::prelude::*;`。
@@ -96,6 +98,7 @@ cargo run --example custom_rule
 cargo run --example custom_value
 cargo run --example struct_check
 cargo run --example context
+cargo run --example variants
 cargo run --example schema
 cargo run --example i18n
 ```

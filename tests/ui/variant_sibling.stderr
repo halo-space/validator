@@ -1,0 +1,7 @@
+error: validate rule 'eq_field' references unknown field 'password' in path 'password'
+ --> tests/ui/variant_sibling.rs:3:10
+  |
+3 | #[derive(Validate)]
+  |          ^^^^^^^^
+  |
+  = note: this error originates in the derive macro `Validate` (in Nightly builds, run with -Z macro-backtrace for more info)

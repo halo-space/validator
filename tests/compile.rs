@@ -15,6 +15,10 @@ async fn public_collection_contracts_compile() {
     tests.compile_fail("tests/ui/names_duplicate.rs");
     tests.compile_fail("tests/ui/names_flatten.rs");
     tests.compile_fail("tests/ui/names_invalid.rs");
+    tests.compile_fail("tests/ui/variant_duplicate.rs");
+    tests.compile_fail("tests/ui/variant_tag.rs");
+    tests.compile_fail("tests/ui/variant_sibling.rs");
+    tests.compile_fail("tests/ui/variant_repr.rs");
     tests.compile_fail("tests/ui/field_path_unknown_nested.rs");
     tests.compile_fail("tests/ui/unique_field_invalid_container.rs");
     tests.compile_fail("tests/ui/unique_field_missing.rs");

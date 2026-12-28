@@ -193,6 +193,7 @@ impl<'a> Frame<'a> {
                 key_path.key(FieldTarget::new("", path), name)
             };
             errors.push(field_error(
+                context,
                 target,
                 crate::Kind::Option,
                 UNKNOWN,
@@ -280,6 +281,7 @@ pub(super) fn type_error(
     let mut params = Params::new();
     params.insert("expected", expected);
     errors.push(field_error(
+        context,
         target,
         raw.kind(),
         TYPE_FAILURE,

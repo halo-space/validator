@@ -25,7 +25,7 @@ pub use context::Context;
 pub(crate) use context::{MAX_DEPTH, Request};
 pub use error::{Error, FieldError};
 pub use field::Field;
-pub use names::{Entry as NameEntry, Flatten, Key, Keys, Names};
+pub use names::{Entry as NameEntry, Flatten, Key, Keys, Names, Variant};
 pub use namespace::Namespace;
 pub use params::{Param, Params};
 pub use signature::Signature;

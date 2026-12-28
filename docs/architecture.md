@@ -44,6 +44,10 @@ Derive computes serialization names at compile time and stores metadata sorted b
 
 Derive diagnoses duplicate local names. Const evaluation checks static names across flattened records. Flattened maps use a temporary set of keys that is dropped before rule execution.
 
+## Enum dispatch
+
+The derive macro compiles a named struct and a variant through the same record generator. A borrowed match selects the active variant for rule evaluation, field access and selector lookup. Matching adds a Rust path segment without spending a nested-value depth level. Enum metadata describes how each variant maps to an external tag, a content key or an inline payload. The path renderer consumes a tuple position once, leaving any subsequent array or map indices intact.
+
 ## Configuration and extension boundary
 
 `Validator` owns validation execution and runtime caches. `Config` owns rules,

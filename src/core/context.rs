@@ -135,6 +135,16 @@ impl Context<'_> {
         matches!(self.selection, Selection::Full)
     }
 
+    // Matching a variant selects a field scope without descending into a
+    // nested value, so it must not consume a level of the recursion budget.
+    pub fn variant<'a>(&'a self, name: &'a str) -> Context<'a> {
+        Context {
+            trail: Some((self, name)),
+            selection: self.selection.child(name),
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn child<'a>(&'a self, field: &'a str, limit: usize) -> Result<Context<'a>, Error> {
         if usize::from(self.depth) >= limit {
             return Err(Error::InvalidData {

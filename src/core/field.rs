@@ -33,7 +33,7 @@ impl FieldMeta<'_> {
                 }
             }
             Paths {
-                rust: Namespace::new(namespace_for(self.target.type_name, field)),
+                rust: self.target.namespace(context),
                 external: None,
             }
         })

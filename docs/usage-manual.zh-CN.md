@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.18" }
+halo = { package = "halo-validator", version = "=0.5.33" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -74,6 +74,45 @@ struct Settings {
 对于 `Option<serde_json::Value>`，`Some(serde_json::Value::Null)` 和 `None` 都不满足 `required`，也都会命中 `required_if(status = "null")` 中对 `status` 的空值判断。`Some(false)` 仍满足 `required`。
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
+
+### 升级到 0.5.33
+
+枚举可直接派生 `Validate`。切换登录方式时，只有当前变体的字段会执行规则。下面只选中用户名，密码长度错误不会返回。
+
+```rust
+use halo::validator::prelude::*;
+
+#[derive(Validate)]
+#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
+enum Login {
+    Password {
+        #[validate(required)]
+        user_name: String,
+        #[validate(length(min = 8))]
+        password: String,
+    },
+    Guest,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let v = Validator::new();
+    let login = Login::Password {
+        user_name: String::new(),
+        password: "short".into(),
+    };
+    let error = v.partial(&login, ["Password.user_name"]).await.unwrap_err();
+    let fields = error.fields().unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].namespace().as_str(), "userName");
+    assert_eq!(fields[0].struct_namespace().as_str(), "Login.Password.user_name");
+    v.validate(&Login::Guest).await
+}
+```
+
+枚举的 `rename_all` 作用于变体名，`rename_all_fields` 作用于具名字段。校验不要求派生 `Serialize`。如需同时序列化该类型，请启用 Serde 的 `derive` 功能并添加 `serde::Serialize`。
+
+单值变体 `Token(String)` 的 Rust 选择器为 `Token[0]`，外部标签下的 JSON 路径为 `Token`。元组变体 `Pair(String, u32)` 的第二项用 `Pair[1]`。完整规则见[枚举校验](guide.zh-CN.md#枚举校验)。
 
 ### 升级到 0.5.32
 

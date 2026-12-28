@@ -1,4 +1,4 @@
-//! Typed validation for Rust structs, individual values, and dynamic schemas.
+//! Typed validation for Rust structs, enums, individual values, and dynamic schemas.
 //!
 //! Start with [`Validate`] and [`Validator`] for derive-based validation. Use
 //! [`Schema`] for YAML/JSON-driven validation, [`Rule`] for custom rules, and

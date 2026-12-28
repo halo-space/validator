@@ -1,0 +1,11 @@
+error: tag and content must be distinct
+ --> tests/ui/variant_repr.rs:4:33
+  |
+4 | #[serde(tag = "kind", content = "kind")]
+  |                                 ^^^^^^
+
+error: internally tagged enums cannot contain tuple variants
+  --> tests/ui/variant_repr.rs:12:5
+   |
+12 |     Pair(String, String),
+   |     ^^^^

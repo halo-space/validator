@@ -1,0 +1,11 @@
+error: duplicate serialized variant name "user_password"
+ --> tests/ui/variant_duplicate.rs:8:5
+  |
+8 |     Guest,
+  |     ^^^^^
+
+error: first mapped here
+ --> tests/ui/variant_duplicate.rs:6:5
+  |
+6 |     UserPassword,
+  |     ^^^^^^^^^^^^
