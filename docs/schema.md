@@ -135,6 +135,14 @@ projected by a single or compound unique rule violates a child field type,
 unique skips that complete item key and the child reports its indexed `type`
 error; malformed input is not reclassified as invalid rule configuration.
 
+### String length
+
+A string field can use `"rules": "length(max=80,unit=bytes)"` in JSON or
+`rules: [{length: {max: 80, unit: bytes}}]` in YAML. For arrays, put this rule
+on `items` to limit each string and use `length(max=10)` on the array to limit
+its size. `prepare()` checks the unit, bounds and declared type. See
+[string length](rules.md#string-length) for the optional `graphemes` feature.
+
 ### Array items, dynamic maps and unknown fields
 
 Since `0.5.30`, `items` describes each array element. Use `keys` and `values` to validate a dynamic map. This example requires the default `format` feature.

@@ -37,7 +37,7 @@ pub(crate) use group::{Flow, Group};
 pub(crate) use raw_params::RawParam;
 #[doc(hidden)]
 pub use raw_params::RawParams;
-pub(crate) use registry::{Entry, Registry};
+pub(crate) use registry::{Entry, Registry, validate_name};
 pub(crate) use selection::{Fields, Paths, Selection};
 #[doc(hidden)]
 pub use selection::{Map, Select, Selector};

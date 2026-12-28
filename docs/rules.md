@@ -33,14 +33,14 @@ Current built-in rules:
   `html_encoded`, `jwt`, `mac`, `semver`, `origin`, `datauri`, `latitude`,
   `longitude`, `ssn`, `md4`, `md5`, `sha256`, `sha384`, `sha512`,
   `ripemd128`, `ripemd160`, `tiger128`, `tiger160`, `tiger192`, `eth_addr`,
-  `mongodb`, `mongodb_connection_string`, `dns_rfc1035_label`, `cve`, `cron`,
+  `mongodb`, `mongodb_connection_string`, `dns_rfc1035_label`, `cve`, `cron`, `duration`,
   `ein`, `bic_iso_9362_2014`, `bic`, `isbn`, `isbn10`, `isbn13`, `issn`,
   `credit_card`, `luhn_checksum`, `hexcolor`, `rgb`, `rgba`, `hsl`, `hsla`,
   `cmyk`
 - Network: `url`, `uri`, `http`, `https`, `ip`, `ipv4`, `ipv6`,
   `cidr`, `cidrv4`, `cidrv6`, `hostname`,
   `hostname_port`, `hostname_rfc1123`, `fqdn`, `port`, `uuid`, `uuid3`,
-  `uuid4`, `uuid5`, `uuid_rfc4122`, `uuid3_rfc4122`, `uuid4_rfc4122`,
+  `uuid4`, `uuid5`, `uuid7`, `uuid_rfc4122`, `uuid3_rfc4122`, `uuid4_rfc4122`,
   `uuid5_rfc4122`, `ulid`, `tcp4`, `tcp6`, `tcp`, `udp4`, `udp6`, `udp`
 - Alias: `iscolor`
 
@@ -79,7 +79,7 @@ data-dependent short-circuiting.
 | Rules | Parameters | Supported values |
 | --- | --- | --- |
 | `required`, `isdefault`, `omitempty` | none | any `Value` |
-| `length` | named `exact`, `min`, `max` | strings and collections |
+| `length` | named `exact`, `min`, `max`, optional `unit` | strings, collections and numbers. Only strings accept `unit` |
 | `min`, `max` | one text value | strings, collections, `int`, `uint`, `float` |
 | `range` | required named `min`, `max` | strings, collections, `int`, `uint`, `float` |
 | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` | optional `value`; ordered time rules may omit it | strings, collections, numeric values, and supported time comparisons |
@@ -112,7 +112,7 @@ the family descriptions below; unsupported kinds fail validation or return an
 
 Ordered comparison and size rules dispatch by field type:
 
-- Strings use character count.
+- Strings count Unicode scalar values by default.
 - Vectors, arrays, slices, and maps use item count.
 - `int`, `uint`, and `float` values use their own numeric families.
 - `std::time::SystemTime` supports no-parameter time comparison against a
@@ -162,7 +162,44 @@ whitespace and control characters anywhere, including the fragment after
 
 `cidr` accepts IPv4 or IPv6 address-prefix notation, while `cidrv4` additionally
 requires a canonical network address. `mac` accepts 6-, 8-, and 20-octet link
-addresses, and lowercase `uuid4` / `uuid5` check both version and RFC variant.
+addresses, and lowercase `uuid4` / `uuid5` / `uuid7` check both version and RFC variant.
+
+### String length
+
+For strings, `length(exact=3,unit=bytes)` checks the number of UTF-8 bytes.
+`length(min=1,max=20,unit=chars)` counts Unicode scalar values. Both units
+are available without default features. `unit=graphemes` counts extended
+grapheme clusters and requires the optional `graphemes` Cargo feature.
+For example, `"e\u{301}"` contains 3 bytes, 2 scalars and 1 cluster.
+The input is never normalized.
+
+Use `#[validate(length(max = 80, unit = "bytes"))]` on a string or wrap it
+in `dive(...)` to apply it to each string in a collection. Leave out `unit`
+to count collection elements or use a custom `Value::len()`. An explicit
+unit needs `Kind::String` and text from `Value::string()`. Unknown units,
+disabled grapheme support and incompatible declared kinds result in
+`Error::InvalidRuleExpression` during preflight. A failed length check
+retains `unit` in its error parameters. Standalone `min`, `max` and
+`range` keep their original semantics.
+
+### UUID v7 and duration
+
+`uuid7` belongs to `network`. Like `uuid4` and `uuid5`, it requires lowercase
+hexadecimal digits in an 8-4-4-4-12 layout. It checks the version nibble
+(`7`) and variant (`8`, `9`, `a` or `b`) defined by
+[RFC 9562](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.7).
+It does not check timestamp freshness.
+
+`duration` belongs to `format`. An optional leading sign applies to the whole
+value. Use a bare `0` or one or more decimal components with units `ns`,
+`us`, `µs`, `μs`, `ms`, `s`, `m` or `h`. Fractions require digits after the
+point. Each component must be exact in nanoseconds and the total must fit
+in `i64` nanoseconds. For instance, `-1h30m`, `.5s` and `250ms` pass. `1d`,
+`0.1ns`, `1 s` and `9223372036854775808ns` fail. The cron grammar is unchanged.
+
+Both rules take no parameters. Their features are on by default. Custom
+rules or aliases using the same names must be renamed or their corresponding
+built-in feature disabled.
 
 ### Cron expressions
 

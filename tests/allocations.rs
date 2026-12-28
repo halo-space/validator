@@ -59,6 +59,7 @@ async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     entry_budgets().await;
     check_lookup_budgets().await;
     text_budgets().await;
+    length_budgets().await;
     execution_budgets().await;
     branch_budgets().await;
     serde_budgets().await;
@@ -583,6 +584,27 @@ async fn branch_budgets() {
     }
 }
 
+async fn length_budgets() {
+    let v = Validator::new();
+    let input = "👨‍👩‍👧‍👦".repeat(256);
+    for expr in [
+        "length(exact=1792)",
+        "length(exact=1792,unit=chars)",
+        "length(exact=6400,unit=bytes)",
+        #[cfg(feature = "graphemes")]
+        "length(exact=256,unit=graphemes)",
+    ] {
+        let plan = v.compile::<String>(expr).unwrap();
+        plan.check(&input).await.unwrap();
+        ALLOC.store(0, Relaxed);
+        BYTES.store(0, Relaxed);
+        for _ in 0..32 {
+            plan.check(&input).await.unwrap();
+        }
+        assert_eq!((ALLOC.load(Relaxed), BYTES.load(Relaxed)), (0, 0), "{expr}");
+    }
+}
+
 async fn text_budgets() {
     let v = Validator::from(Config::new().cache(1));
     let chars: String = (0..4096)
@@ -635,6 +657,10 @@ async fn execution_budgets() {
         ("ne_ignore_case=AbC", "xyz"),
         #[cfg(feature = "format")]
         ("email", "john@example.org"),
+        #[cfg(feature = "format")]
+        ("duration", "-1h30m0.125s"),
+        #[cfg(feature = "network")]
+        ("uuid7", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"),
         #[cfg(feature = "format")]
         ("latitude", "3.12"),
         #[cfg(feature = "format")]

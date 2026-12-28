@@ -10,8 +10,8 @@ use compare::{Eq, EqIgnoreCase, Gt, Gte, Lt, Lte, Ne, NeIgnoreCase};
 #[cfg(feature = "format")]
 use format::{
     Base32, Base64, Base64RawUrl, Base64Url, Bic, BicIso93622014, Cmyk, CreditCard, Cron, Cve,
-    DataUri, DateTime, DnsRfc1035Label, E164, Ein, Email, EthAddr, HexColor, Hexadecimal, Hsl,
-    Hsla, Html, HtmlEncoded, Isbn, Isbn10, Isbn13, Issn, Json, Jwt, Latitude, Longitude,
+    DataUri, DateTime, DnsRfc1035Label, Duration, E164, Ein, Email, EthAddr, HexColor, Hexadecimal,
+    Hsl, Hsla, Html, HtmlEncoded, Isbn, Isbn10, Isbn13, Issn, Json, Jwt, Latitude, Longitude,
     LuhnChecksum, Mac, Md4, Md5, Mongodb, MongodbConnectionString, Origin, Regex, Rgb, Rgba,
     Ripemd128, Ripemd160, Semver, Sha256, Sha384, Sha512, Ssn, Tiger128, Tiger160, Tiger192,
     UrlEncoded,
@@ -20,7 +20,7 @@ use format::{
 use network::{
     Cidr, Cidrv4, Cidrv6, Fqdn, Hostname, HostnamePort, HostnameRfc1123, Http, Https, Ip, Ipv4,
     Ipv6, Port, Tcp, Tcp4, Tcp6, Udp, Udp4, Udp6, Ulid, Uri, Url, Uuid, Uuid3, Uuid3Rfc4122, Uuid4,
-    Uuid4Rfc4122, Uuid5, Uuid5Rfc4122, UuidRfc4122,
+    Uuid4Rfc4122, Uuid5, Uuid5Rfc4122, Uuid7, UuidRfc4122,
 };
 use required::{IsDefault, Required};
 use size::{Length, Max, Min, Range};
@@ -40,6 +40,7 @@ macro_rules! handlers {
             $($(#[cfg($gate)] $name,)+)+
             #[cfg(feature = "format")]
             Regex(Regex),
+            Length(Length),
             Relation(field::Compare),
             Condition(field::Check),
             Erased(std::sync::Arc<dyn crate::core::Runner>),
@@ -50,16 +51,18 @@ macro_rules! handlers {
                 #[cfg($gate)]
                 { $(registry.handler($tag.into(), Handler::$name)?;)+ }
             )+
+            registry.handler("length".into(), Handler::Length(Length::default()))?;
             field::load(registry)
         }
 
         impl Handler {
-            pub(crate) fn bind(&self, _params: &crate::Params) -> Self {
-                match self {
+            pub(crate) fn bind(&self, params: &crate::Params) -> Result<Self, Error> {
+                Ok(match self {
+                    Self::Length(_) => Self::Length(Length::bind(params)?),
                     #[cfg(feature = "format")]
-                    Self::Regex(rule) => Self::Regex(rule.bind(_params)),
+                    Self::Regex(rule) => Self::Regex(rule.bind(params)),
                     _ => self.clone(),
-                }
+                })
             }
 
             pub(crate) fn metadata(&self) -> &dyn crate::core::Metadata {
@@ -67,6 +70,7 @@ macro_rules! handlers {
                     $($(#[cfg($gate)] Self::$name => &$name,)+)+
                     #[cfg(feature = "format")]
                     Self::Regex(rule) => rule,
+                    Self::Length(rule) => rule,
                     Self::Relation(rule) => rule,
                     Self::Condition(rule) => rule,
                     Self::Erased(rule) => rule.as_ref(),
@@ -78,6 +82,7 @@ macro_rules! handlers {
                     $($(#[cfg($gate)] Self::$name => crate::Rule::check(&$name, field).await,)+)+
                     #[cfg(feature = "format")]
                     Self::Regex(rule) => crate::Rule::check(rule, field).await,
+                    Self::Length(rule) => crate::Rule::check(rule, field).await,
                     Self::Relation(rule) => crate::Rule::check(rule, field).await,
                     Self::Condition(rule) => return rule.check(field).await,
                     Self::Erased(rule) => return rule.check(field).await,
@@ -101,7 +106,7 @@ impl Handler {
         match self {
             Self::Required
             | Self::IsDefault
-            | Self::Length
+            | Self::Length(_)
             | Self::Min
             | Self::Max
             | Self::Range
@@ -132,7 +137,6 @@ handlers! {
     all() => {
         "required" => Required,
         "isdefault" => IsDefault,
-        "length" => Length,
         "min" => Min,
         "max" => Max,
         "eq" => Eq,
@@ -211,6 +215,7 @@ handlers! {
         "dns_rfc1035_label" => DnsRfc1035Label,
         "cve" => Cve,
         "cron" => Cron,
+        "duration" => Duration,
         "ein" => Ein,
         "bic_iso_9362_2014" => BicIso93622014,
         "bic" => Bic,
@@ -247,6 +252,7 @@ handlers! {
         "uuid3" => Uuid3,
         "uuid4" => Uuid4,
         "uuid5" => Uuid5,
+        "uuid7" => Uuid7,
         "uuid_rfc4122" => UuidRfc4122,
         "uuid3_rfc4122" => Uuid3Rfc4122,
         "uuid4_rfc4122" => Uuid4Rfc4122,

@@ -101,7 +101,15 @@ receives a private slot. Retained plans can therefore hold more patterns
 than the configured cache capacity.
 
 The two bounds of a single `length` or `range` rule share one length read.
-Text lengths count Unicode scalar values. `containsany` and `excludesall`
+Text lengths count Unicode scalar values by default. When `length` specifies
+a unit, the compiled rule stores only that unit and its bounds alongside
+the original parameters. `bytes` reads the UTF-8 byte length. `chars`
+uses the built-in scalar count. The optional `graphemes` feature adds
+`unicode-segmentation`. Its iterator stops after the first cluster beyond
+the upper limit, or at the lower limit when the byte length guarantees the
+upper limit. No input or list of boundaries is cached.
+
+`containsany` and `excludesall`
 use direct search for one candidate or two short strings. Larger inputs
 can reuse an ASCII bitset and a set of non-ASCII scalar values. Each index
 belongs to the bound parameters. Neither optimization retains input text.
@@ -165,6 +173,11 @@ and errors share the original values. Mutating a clone through `insert`,
 `eq_ignore_case` and `ne_ignore_case` compare ASCII directly. Unicode
 comparisons use whole-string lowercase mappings and cache only the fixed
 parameter on the plan. Errors retain the original spelling.
+
+`Config::scene` stores owned selector text and offsets. A named selection
+uses the same execution path as `partial`. A configuration fork shares the
+immutable paths, while each call owns its index and match flags. No request
+data or field matches are shared between concurrent calls.
 
 Each `partial` or `except` call builds a flat prefix tree over its selectors.
 Nested validation carries the current node and the parent's selection state.

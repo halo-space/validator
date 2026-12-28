@@ -37,6 +37,7 @@ cargo test --workspace --locked --all-targets
 cargo test --workspace --locked --all-targets --no-default-features
 cargo test --workspace --locked --all-targets --no-default-features --features format
 cargo test --workspace --locked --all-targets --no-default-features --features network
+cargo test --workspace --locked --all-targets --no-default-features --features graphemes
 cargo test --workspace --locked --all-targets --all-features
 cargo test --workspace --locked --all-features --doc
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features

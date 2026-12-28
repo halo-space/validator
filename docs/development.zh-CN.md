@@ -13,6 +13,7 @@ cargo test --locked --workspace --all-targets --all-features
 cargo bench --locked --bench validation
 cargo bench --locked --bench concurrency
 cargo bench --locked --bench workload
+cargo bench --locked --bench text --features graphemes
 cargo package --locked --workspace --allow-dirty
 python3 .github/scripts/consumer.py
 ```

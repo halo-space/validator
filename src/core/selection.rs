@@ -32,12 +32,16 @@ impl Paths {
     }
 
     pub(crate) fn index(&self) -> Fields<'_> {
+        Fields::new(self.iter())
+    }
+
+    pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = &str> {
         let mut start = 0;
-        Fields::new(self.ends.iter().map(|&end| {
+        self.ends.iter().map(move |&end| {
             let path = &self.text[start..end];
             start = end;
             path
-        }))
+        })
     }
 }
 

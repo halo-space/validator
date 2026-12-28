@@ -118,7 +118,7 @@ const CONTROL_NAMES: &[&str] = &[
     "values",
 ];
 
-fn validate_name(name: &str) -> Result<(), String> {
+pub(crate) fn validate_name(name: &str) -> Result<(), String> {
     let valid = !name.is_empty()
         && name
             .chars()

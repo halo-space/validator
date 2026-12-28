@@ -63,6 +63,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 [枚举校验](docs/guide.zh-CN.md#枚举校验)也使用 `#[derive(Validate)]`，只执行当前变体的规则。选择器写作 `Password.user_name` 或 `Pair[1]`。见[可运行示例](examples/variants.rs)。
 
+## 字符串长度
+
+`length(max = 20)` 默认按 Unicode 标量值计数。从 0.5.36 起，限制 UTF-8 存储大小可用 `unit = "bytes"`，限制昵称等可用 `unit = "graphemes"`。例如 👨‍👩‍👧‍👦 有 7 个标量值、25 个字节，合起来是 1 个扩展字素簇。按字素簇计数时，需在 `halo` 依赖中开启 `features = ["graphemes"]`。详见[字符串长度](docs/usage-manual.zh-CN.md#字符串长度)。
+
+## 命名校验场景和新增规则
+
+通过 `Config::new().scene("login", ["email", "password"])?` 注册场景，将配置交给 `Validator::from`，即可用 `validator.scene(&form, "login").await?` 复用[字段选择](docs/usage-manual.zh-CN.md#命名校验场景)。0.5.36 同时新增 [`uuid7` 和 `duration`](docs/rules.zh-CN.md#uuid-v7-和时长文本)。如果已注册同名扩展，升级前请给扩展改名或关闭相应功能组。
+
 ## 从 0.4 迁移
 
 - 将根级类型导入和 `halo::prelude::*` 改为 `use halo::validator::prelude::*;`。

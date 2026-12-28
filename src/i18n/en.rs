@@ -36,6 +36,7 @@ pub(super) fn locale() -> Locale {
         .rule("uuid3", "{field} must be a valid lowercase UUID v3")
         .rule("uuid4", "{field} must be a valid lowercase UUID v4")
         .rule("uuid5", "{field} must be a valid lowercase UUID v5")
+        .rule("uuid7", "{field} must be a valid lowercase UUID v7")
         .rule("uuid_rfc4122", "{field} must be a valid RFC4122 UUID")
         .rule("uuid3_rfc4122", "{field} must be a valid RFC4122 UUID v3")
         .rule("uuid4_rfc4122", "{field} must be a valid RFC4122 UUID v4")
@@ -92,6 +93,7 @@ pub(super) fn locale() -> Locale {
         )
         .rule("cve", "{field} must be a valid CVE identifier")
         .rule("cron", "{field} must be a valid cron expression")
+        .rule("duration", "{field} must be a valid duration")
         .rule("ein", "{field} must be a valid EIN")
         .rule(
             "bic_iso_9362_2014",
@@ -193,20 +195,24 @@ pub(super) fn locale() -> Locale {
 }
 
 fn en_length(ctx: &Context<'_>) -> String {
-    if let Some(exact) = ctx.param("exact") {
-        return en_size_text(ctx, "must be exactly", exact);
-    }
-
-    match (ctx.param("min"), ctx.param("max")) {
-        (Some(min), Some(max)) => match ctx.kind() {
-            Kind::String => format!("{} length must be between {min} and {max}", ctx.field()),
-            Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
-                format!("{} size must be between {min} and {max}", ctx.field())
-            }
-            _ => format!("{} must be between {min} and {max}", ctx.field()),
+    let field = ctx.field();
+    let label = match ctx.param("unit") {
+        Some("chars") => " length in Unicode scalar values",
+        Some("bytes") => " length in UTF-8 bytes",
+        Some("graphemes") => " length in grapheme clusters",
+        _ => match ctx.kind() {
+            Kind::String => " length",
+            Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => " size",
+            _ => "",
         },
-        (Some(min), None) => en_size_text(ctx, "must be at least", min),
-        (None, Some(max)) => en_size_text(ctx, "must be at most", max),
+    };
+    if let Some(exact) = ctx.param("exact") {
+        return format!("{field}{label} must be exactly {exact}");
+    }
+    match (ctx.param("min"), ctx.param("max")) {
+        (Some(min), Some(max)) => format!("{field}{label} must be between {min} and {max}"),
+        (Some(min), None) => format!("{field}{label} must be at least {min}"),
+        (None, Some(max)) => format!("{field}{label} must be at most {max}"),
         (None, None) => default_context_text(ctx),
     }
 }

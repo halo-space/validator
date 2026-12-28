@@ -30,6 +30,7 @@ pub(super) fn locale() -> Locale {
         .rule("uuid3", "{field}必须是有效的小写UUID v3")
         .rule("uuid4", "{field}必须是有效的小写UUID v4")
         .rule("uuid5", "{field}必须是有效的小写UUID v5")
+        .rule("uuid7", "{field}必须是有效的小写UUID v7")
         .rule("uuid_rfc4122", "{field}必须是有效的RFC4122 UUID")
         .rule("uuid3_rfc4122", "{field}必须是有效的RFC4122 UUID v3")
         .rule("uuid4_rfc4122", "{field}必须是有效的RFC4122 UUID v4")
@@ -80,6 +81,7 @@ pub(super) fn locale() -> Locale {
         .rule("dns_rfc1035_label", "{field}必须是有效的RFC1035 DNS标签")
         .rule("cve", "{field}必须是有效的CVE编号")
         .rule("cron", "{field}必须是有效的cron表达式")
+        .rule("duration", "{field}必须是有效的时长")
         .rule("ein", "{field}必须是有效的EIN")
         .rule("bic_iso_9362_2014", "{field}必须是有效的BIC/SWIFT代码")
         .rule("bic", "{field}必须是有效的BIC/SWIFT代码")
@@ -163,20 +165,24 @@ pub(super) fn locale() -> Locale {
 }
 
 fn zh_length(ctx: &Context<'_>) -> String {
-    if let Some(exact) = ctx.param("exact") {
-        return zh_size_text(ctx, "长度必须等于", "数量必须等于", "必须等于", exact);
-    }
-
-    match (ctx.param("min"), ctx.param("max")) {
-        (Some(min), Some(max)) => match ctx.kind() {
-            Kind::String => format!("{}长度必须在{min}到{max}之间", ctx.field()),
-            Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => {
-                format!("{}数量必须在{min}到{max}之间", ctx.field())
-            }
-            _ => format!("{}必须在{min}到{max}之间", ctx.field()),
+    let field = ctx.field();
+    let label = match ctx.param("unit") {
+        Some("chars") => "的 Unicode 标量值数量",
+        Some("bytes") => "的 UTF-8 字节数",
+        Some("graphemes") => "的字素簇数量",
+        _ => match ctx.kind() {
+            Kind::String => "长度",
+            Kind::Vec | Kind::Array | Kind::Slice | Kind::Map => "数量",
+            _ => "",
         },
-        (Some(min), None) => zh_size_text(ctx, "长度不能小于", "数量不能小于", "不能小于", min),
-        (None, Some(max)) => zh_size_text(ctx, "长度不能大于", "数量不能大于", "不能大于", max),
+    };
+    if let Some(exact) = ctx.param("exact") {
+        return format!("{field}{label}必须等于{exact}");
+    }
+    match (ctx.param("min"), ctx.param("max")) {
+        (Some(min), Some(max)) => format!("{field}{label}必须在{min}到{max}之间"),
+        (Some(min), None) => format!("{field}{label}不能小于{min}"),
+        (None, Some(max)) => format!("{field}{label}不能大于{max}"),
         (None, None) => default_context_text(ctx),
     }
 }

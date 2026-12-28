@@ -452,3 +452,29 @@ async fn native_addresses_preserve_families_and_text_fallbacks() {
     v.value(&v4, "startswith=192").await.unwrap();
     v.value(&Option::<IpAddr>::None, "omitempty,ip").await.unwrap();
 }
+
+#[tokio::test]
+async fn uuid7_checks_version_variant_lowercase_and_layout() {
+    let v=Validator::new();
+    let plan=v.compile::<String>("uuid7").unwrap();
+    for group in ["8000","98c4","abcd","bfff"] {
+        let text=format!("017f22e2-79b0-7cc3-{group}-dc0c0c07398f");
+        plan.check(&text).await.unwrap();
+    }
+    for text in [
+        "017F22E2-79B0-7CC3-98C4-DC0C0C07398F",
+        "017f22e2-79b0-4cc3-98c4-dc0c0c07398f",
+        "017f22e2-79b0-7cc3-78c4-dc0c0c07398f",
+        "017f22e2-79b0-7cc3-c8c4-dc0c0c07398f",
+        "017f22e2-79b0-7cc3-98c4-dc0c0c07398g",
+        "017f22e2_79b0-7cc3-98c4-dc0c0c07398f",
+        "017f22e279b07cc398c4dc0c0c07398f",
+        "017f22e2-79b0-7cc3-98c4-dc0c0c07398f\n",
+        "00000000-0000-0000-0000-000000000000",
+        "",
+    ] {
+        assert!(matches!(plan.check(&text.to_owned()).await,Err(Error::Failed(_))),"{text}");
+    }
+    assert!(matches!(v.compile::<String>("uuid7=1"),Err(Error::InvalidRuleExpression{..})));
+    v.value(&"017f22e2-79b0-7cc3-98c4-dc0c0c07398f","uuid").await.unwrap();
+}

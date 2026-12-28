@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "halo-validator"
-version = "0.5.35"
+version = "0.5.36"
 dependencies = [
  "criterion",
  "halo-validator-derive",
@@ -289,12 +289,13 @@ dependencies = [
  "tokio",
  "trybuild",
  "unicode-ident",
+ "unicode-segmentation",
  "url",
 ]
 
 [[package]]
 name = "halo-validator-derive"
-version = "0.5.35"
+version = "0.5.36"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -850,6 +851,12 @@ name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "unicode-width"

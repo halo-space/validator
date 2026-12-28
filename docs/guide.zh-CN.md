@@ -118,6 +118,18 @@ namespace 可能被回调多次，业务逻辑不能依赖调用次数。struct-
 `Error::UnknownField`。选择性校验由 `#[derive(Validate)]` 生成；手写 `Validate` 实现只
 支持完整校验。
 
+### 命名校验场景
+
+```rust
+let config = Config::new()
+    .scene("login", ["email", "password"])?
+    .scene("edit", ["name", "profile.email"])?;
+let validator = Validator::from(config);
+validator.scene(&user, "login").await?;
+```
+
+场景给 `partial` 的相对 Rust 路径命名，适用于派生的结构体和枚举。每次调用独立记录命中状态，未知路径和错误顺序与 `partial` 一致。详见[使用手册](usage-manual.zh-CN.md#命名校验场景)。
+
 ## 单值校验
 
 如果不需要定义结构体，可以直接校验一个值。

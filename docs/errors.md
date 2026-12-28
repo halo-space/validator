@@ -26,11 +26,11 @@ Later struct fields skip preflight. See [stopping at the first error](guide.md#s
 | `UnknownField` | A selector or struct-level error references an undeclared root field. |
 | `InvalidRuleExpression` | Rule syntax, parameter shape, or parameter semantics are invalid. |
 | `InvalidRuleName`, `InvalidAliasName` | A registered name contains unsupported characters. |
-| `DuplicateName` | A rule, alias, or reserved control name is already registered. |
+| `DuplicateName` | The name is taken in its rule or scene namespace. |
 | `MissingFieldContext` | A field-aware rule was used by direct value validation. |
 | `RecursiveAlias` | Alias expansion encountered a cycle. |
 | `MissingSchema` | Schema validation was requested without a configured schema. |
-| `InvalidSchema` | A Schema resource is malformed or internally inconsistent. |
+| `InvalidSchema` | The schema is invalid, or a named scene is invalid or missing. |
 | `InvalidData` | Serialization or locale resource parsing failed. |
 
 ```rust

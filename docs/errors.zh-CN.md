@@ -18,11 +18,11 @@
 | `UnknownField` | selector 或结构体级错误引用了未声明的根字段。 |
 | `InvalidRuleExpression` | 规则语法、参数形状或参数语义错误。 |
 | `InvalidRuleName`, `InvalidAliasName` | 注册名称包含不支持的字符。 |
-| `DuplicateName` | rule、alias 或保留控制名称已经注册。 |
+| `DuplicateName` | 规则名、别名与保留名称冲突，或同一配置中场景名重复。 |
 | `MissingFieldContext` | 单值入口使用了依赖字段上下文的规则。 |
 | `RecursiveAlias` | alias 展开出现循环。 |
 | `MissingSchema` | 未配置 Schema 就调用了 Schema 校验入口。 |
-| `InvalidSchema` | Schema 资源格式错误或内部配置冲突。 |
+| `InvalidSchema` | Schema 无效、场景配置无效或请求的场景未注册。 |
 | `InvalidData` | 序列化或 locale 资源解析失败。 |
 
 ```rust

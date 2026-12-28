@@ -88,6 +88,10 @@ fields:
 
 元素字段错误使用 `users[0].email` namespace；包括 `null` 在内的非对象元素使用 `users[0]` namespace 返回 `type` 错误。`unique: email` 是单字段列表简写。如果单字段或复合字段投影到的输入不符合子字段类型，unique 会跳过该元素的完整键，由子字段返回带索引的 `type` 错误；错误输入不会被误判成规则配置错误。
 
+### 字符串长度
+
+限制字符串最多占用 80 个 UTF-8 字节，JSON 可以写 `"rules": "length(max=80,unit=bytes)"`，YAML 可以写 `rules: [{length: {max: 80, unit: bytes}}]`。校验数组时，将这条规则放在 `items` 上限制每个字符串，在数组上用 `length(max=10)` 限制元素数量。`prepare()` 会检查单位、上下限和声明类型。按字素簇计数的配置见[字符串长度](rules.zh-CN.md#字符串长度)。
+
 ### 数组元素、动态 Map 和未知字段
 
 从 `0.5.30` 起，`items` 描述数组中的每一项，`keys` 和 `values` 分别描述动态 Map 的键和值。

@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.35" }
+halo = { package = "halo-validator", version = "=0.5.36" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -74,6 +74,12 @@ struct Settings {
 对于 `Option<serde_json::Value>`，`Some(serde_json::Value::Null)` 和 `None` 都不满足 `required`，也都会命中 `required_if(status = "null")` 中对 `status` 的空值判断。`Some(false)` 仍满足 `required`。
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
+
+### 升级到 0.5.36
+
+`length` 增加了可选的 `unit` 参数。省略时原有校验行为和中英文提示保持不变。`chars` 和 `bytes` 在最小构建中也能用。只有按扩展字素簇计数时才需要开启 [`graphemes`](#字符串长度)。
+
+同一版本还支持[命名校验场景](#命名校验场景)、[UUID v7 和时长文本](#uuid-v7-和时长文本)。`network` 启用 `uuid7`，`format` 启用 `duration`，两者默认开启。已注册同名自定义规则或别名的项目需要改名，或者关闭对应功能组，否则注册会返回 `Error::DuplicateName`。
 
 ### 升级到 0.5.35
 
@@ -213,6 +219,83 @@ async fn main() {
 
 完整规则表见[规则参考](rules.zh-CN.md)。
 
+### 字符串长度
+
+`unit` 只用于字符串的 `length` 规则。默认按 Unicode 标量值计数，与 Rust 的 `str::chars().count()` 一致。若要限制 UTF-8 字节数，选 `bytes`。若要让带组合重音的字母和家庭表情各算一个，选 `graphemes`。校验器按原文计数，不做 Unicode 规范化。
+
+| 输入 | `chars` | `bytes` | `graphemes` |
+| --- | ---: | ---: | ---: |
+| `中` | 1 | 3 | 1 |
+| `é` | 1 | 2 | 1 |
+| `e\u{301}`（字母 e 加组合重音） | 2 | 3 | 1 |
+| 🇨🇳 | 2 | 8 | 1 |
+| 👨‍👩‍👧‍👦 | 7 | 25 | 1 |
+
+例如，限制昵称的字素簇数量，同时限制其存储字节数。先在 `Cargo.toml` 中开启字素簇支持。
+
+```toml
+[dependencies]
+halo = { package = "halo-validator", version = "0.5.36", features = ["graphemes"] }
+```
+
+```rust
+use halo::validator::prelude::*;
+
+#[derive(Validate)]
+struct Profile {
+    #[validate(length(min = 1, max = 20, unit = "graphemes"), length(max = 80, unit = "bytes"))]
+    nickname: String,
+}
+```
+
+单值校验和预编译计划使用相同的规则表达式。
+
+```rust
+use halo::validator::prelude::*;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let v = Validator::new();
+    v.value(&"中", "length(exact=3,unit=bytes)").await?;
+    let rule = v.compile::<String>("length(min=1,max=20,unit=chars)")?;
+    rule.check(&"中".to_owned()).await
+}
+```
+
+JSON Schema 可以使用 `"rules": "length(max=80,unit=bytes)"`。YAML 也支持命名参数。
+
+```yaml
+fields:
+  nickname:
+    type: string
+    rules:
+      - length: { min: 1, max: 20, unit: graphemes }
+      - length: { max: 80, unit: bytes }
+```
+
+`exact` 不能与 `min` 或 `max` 同时使用。显式指定单位时，边界必须是非负整数。单位错误、未开启 `graphemes` 却使用它、上下限倒置，或在已知的非字符串类型上指定单位，都会在预检时返回 `Error::InvalidRuleExpression`。未声明类型的 JSON 数据会在实际类型确定后检查。长度超出限制时返回 `Error::Failed`，错误参数保留 `unit`。
+
+集合本身继续用 `length(max = 10)` 限制元素数量。限制每个字符串元素的长度可用 `dive(length(max = 80, unit = "bytes"))`。单独的 `min`、`max` 和 `range` 规则保持原有含义。
+
+### UUID v7 和时长文本
+
+`uuid7` 检查小写、带连字符的 UUID 文本，要求版本位为 7，变体位为二进制 `10`。它只验证格式，不校验时间戳是否接近当前时间。
+
+`duration` 校验有符号的时长文本。支持单独的 `0` 和 `ns`、`us`、`µs`、`μs`、`ms`、`s`、`m`、`h` 的组合。开头可以带一个正负号，每段都要能精确表示成整数纳秒，总和必须落在有符号 64 位纳秒范围内。`-1h30m` 表示负 90 分钟。`1d`、`0.1ns`、`1 h` 和 `9223372036854775808ns` 均无法通过。已有 `cron` 的定时间隔语法保持不变。
+
+```rust
+use halo::validator::prelude::*;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let v = Validator::new();
+    v.value(&"017f22e2-79b0-7cc3-98c4-dc0c0c07398f", "uuid7").await?;
+    v.value(&"1h30m0.5s", "duration").await
+}
+```
+
+这两条规则都不接受参数，也能直接用于 derive、预编译计划、别名和 Schema。
+
 ## 4. 嵌套结构体和集合
 
 嵌套校验需要显式写 `nested`：
@@ -287,6 +370,47 @@ validator.filter(&user, |namespace| namespace.as_str().starts_with("profile")).a
 Map 键要写成 JSON 字符串。例如 `validator.partial(&batch, [r#"items["a.b"]"#]).await?` 只检查键名为 `a.b` 的项。
 数字键也要加引号，例如 `items["2"]`。同一个键重复指定只检查一次。多键校验遵循原 Map 的迭代顺序，`BTreeMap` 按键排序，`HashMap` 不保证固定顺序。
 从 `0.5.25` 起，`partial` 从标准 `HashMap` 选取少量字符串、整数、布尔值或字符键时，只为候选项生成路径。多键命中时仍需遍历以保留错误顺序，`fail_fast` 也按这个顺序返回首个错误。
+
+### 命名校验场景
+
+如果登录和编辑资料共用一个表单，用 `Config::scene` 给常用的字段集合命名。`Validator::scene` 每次只执行指定场景的字段规则。完整校验仍使用 `validate`。
+
+```rust
+use halo::validator::prelude::*;
+
+#[derive(Validate)]
+struct Account {
+    #[validate(required)]
+    login: String,
+    #[validate(length(min = 8))]
+    password: String,
+    #[validate(required)]
+    nickname: String,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let config = Config::new()
+        .scene("login", ["login", "password"])?
+        .scene("edit", ["nickname"])?;
+    let validator = Validator::from(config);
+    let form = Account {
+        login: "alice".into(),
+        password: "long-enough".into(),
+        nickname: String::new(),
+    };
+
+    validator.scene(&form, "login").await?;
+    let err = validator.scene(&form, "edit").await.unwrap_err();
+    assert_eq!(err.into_fields().unwrap()[0].field(), "nickname");
+    Ok(())
+}
+```
+
+- 场景名在同一个 `Config` 中唯一，区分大小写，允许 ASCII 字母、数字、下划线和连字符。它与规则名和别名独立。重名返回 `Error::DuplicateName`。
+- 名称非法、列表为空或包含空白路径时，注册返回 `Error::InvalidSchema`。执行未注册的场景也返回该错误。
+- 使用 `partial` 的相对 Rust 路径，例如 `profile.name`、`roles[1]`、`labels["a.b"]` 或 `Password.login`。路径针对本次输入解析，未知字段和提前停止行为与 `partial` 一致。输出路径沿用 Serde 映射。
+- 同一场景可以用于具有相同路径的不同派生类型。每次调用独立记录命中状态，不会保留请求数据。场景适用于支持字段选择的结构体和枚举。动态 Schema 仍使用 `check_map` 或 `check_serde`。
 
 ## 6. 单值校验
 
@@ -586,7 +710,7 @@ async fn main() -> Result<(), Error> {
 
 从 `0.5.20` 起，`Config::cache(capacity)` 也设置正则缓存容量。频繁使用同一条正则时可保留 `compile::<String>()` 返回的计划。即使该模式已被缓存淘汰，执行已有计划也无需重新编译。`cache(0)` 关闭跨绑定复用，反复调用 `value` 会重新编译正则。大量动态模式应限制长期持有的计划数量。
 
-字符串长度按 Unicode 标量值计算。每个标量占 1 至 4 个 UTF-8 字节，内置字符串可据此提前判断长度是否满足条件。边界不确定时，`length(min=2,max=20)` 和 `range(min=2,max=20)` 最多扫描一次字符串。自定义 `Value` 继续使用自己的 `len()`。单独写成 `min=2,max=20` 仍会执行两条独立规则。`containsany` 和 `excludesall` 按单个 Unicode 标量值精确匹配，保留大小写和组合字符的区别。
+省略 `unit` 时，内置字符串长度按 Unicode 标量值计算。每个标量占 1 至 4 个 UTF-8 字节，内置字符串可据此提前判断长度是否满足条件。边界不确定时，`length(min=2,max=20)` 和 `range(min=2,max=20)` 最多扫描一次字符串。自定义 `Value` 在省略单位时使用自己的 `len()`。显式指定单位时需要 `Kind::String` 和 `string()` 返回的文本。单独写成 `min=2,max=20` 仍会执行两条独立规则。`containsany` 和 `excludesall` 按单个 Unicode 标量值精确匹配，保留大小写和组合字符的区别。
 
 `lowercase` 和 `uppercase` 直接扫描非空 ASCII 字符串。`eq_ignore_case` 和 `ne_ignore_case` 在两侧都是 ASCII 时直接比较，遇到非 ASCII 字符时按整串 Unicode 小写形式比较。复用校验计划时只缓存固定参数的小写形式，不保存请求值。错误信息中的参数保留原始拼写。
 

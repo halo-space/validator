@@ -69,6 +69,23 @@ For structs using Serde `rename`, `rename_all` or `flatten`, read the client pat
 
 Derive `Validate` on an [enum](docs/guide.md#enums) to validate the active variant. Use Rust selectors such as `Password.user_name` or `Pair[1]`. See the [runnable example](examples/variants.rs).
 
+## String length
+
+`length(max = 20)` counts Unicode scalar values. Since 0.5.36 you can
+specify `unit = "bytes"` for UTF-8 storage limits or `unit = "graphemes"`
+for extended grapheme clusters. For example, 👨‍👩‍👧‍👦 counts as 7 scalars,
+25 bytes and 1 cluster. Enable `features = ["graphemes"]` on `halo` to
+use the last option. See the [length rules](docs/rules.md#string-length).
+
+## Named selections and new rules
+
+Register `Config::new().scene("login", ["email", "password"])?` and pass
+the configuration to `Validator::from`. Call `validator.scene(&form, "login").await?`
+to reuse the same [field selection](docs/guide.md#named-selections).
+Version 0.5.36 also adds [`uuid7` and `duration`](docs/rules.md#uuid-v7-and-duration).
+If you registered either name yourself, rename the extension or disable the
+corresponding feature before upgrading.
+
 ## Migrating from 0.4
 
 - Replace crate-root type imports and `halo::prelude::*` with `use halo::validator::prelude::*;`.

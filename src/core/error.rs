@@ -129,7 +129,7 @@ pub enum Error {
         /// The rejected alias name.
         name: String,
     },
-    /// A rule, alias, or reserved control name is already registered.
+    /// A name is already registered in its rule or scene namespace.
     #[error("validation name '{name}' is already registered")]
     DuplicateName {
         /// The duplicated name.
@@ -173,7 +173,7 @@ pub enum Error {
         /// The data error detail.
         reason: String,
     },
-    /// A dynamic schema is malformed or internally inconsistent.
+    /// A dynamic schema or named field selection is invalid or unavailable.
     #[error("invalid schema: {reason}")]
     InvalidSchema {
         /// The schema error detail.

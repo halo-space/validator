@@ -6,6 +6,7 @@ use std::{hint::black_box, time::Instant};
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let v = Validator::from(Config::new().cache(1024));
+    lengths(&v).await;
     let errors = v
         .value(&"", "required")
         .await
@@ -104,6 +105,54 @@ async fn main() {
     measure("short/ascii", &[no], &"hello!".to_owned(), 200_000).await;
     let no = v.compile::<String>("excludesall=0123456789abcdef").unwrap();
     measure("long/ascii", &[no], &"z".repeat(16384), 200).await;
+}
+
+async fn lengths(v: &Validator) {
+    for n in [8, 8192] {
+        let input = "👨‍👩‍👧‍👦".repeat(n);
+        for (unit, bounds, rounds) in [
+            (
+                "default",
+                format!("exact={}", n * 7),
+                100_000.min(1_000_000 / n),
+            ),
+            (
+                "chars",
+                format!("exact={}", n * 7),
+                100_000.min(1_000_000 / n),
+            ),
+            ("bytes", format!("exact={}", input.len()), 100_000),
+            #[cfg(feature = "graphemes")]
+            ("graphemes", format!("exact={n}"), 65_536 / n),
+            #[cfg(feature = "graphemes")]
+            ("graphemes", "min=1".to_owned(), 10_000),
+            #[cfg(feature = "graphemes")]
+            ("graphemes", "max=3".to_owned(), 10_000),
+        ] {
+            let args = if unit == "default" {
+                bounds.clone()
+            } else {
+                format!("{bounds},unit={unit}")
+            };
+            let plan = v.compile::<String>(format!("length({args})")).unwrap();
+            let label = format!("length/{unit}/{bounds}/{n}");
+            if bounds == "max=3" {
+                // Include construction and drop of the validation error.
+                let rounds = if cfg!(debug_assertions) { 1 } else { rounds };
+                plan.check(&input).await.unwrap_err();
+                let start = Instant::now();
+                for _ in 0..rounds {
+                    black_box(plan.check(black_box(&input)).await.unwrap_err());
+                }
+                println!(
+                    "{label} {:.1}",
+                    start.elapsed().as_nanos() as f64 / rounds as f64
+                );
+            } else {
+                measure(&label, &[plan], &input, rounds).await;
+            }
+        }
+    }
 }
 
 async fn measure(label: &str, plans: &[Compiled<String>], input: &String, rounds: usize) {

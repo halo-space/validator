@@ -40,6 +40,18 @@ impl Rule for Uuid4 {
 pub(crate) struct Uuid5;
 
 #[derive(Debug)]
+pub(crate) struct Uuid7;
+
+impl Rule for Uuid7 {
+    async fn check(&self, field: &Field<'_>) -> Result<bool, crate::Error> {
+        Ok(field
+            .value()
+            .string()
+            .is_some_and(|text| valid_version_and_variant(&text, b'7')))
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct UuidRfc4122;
 
 #[derive(Debug)]

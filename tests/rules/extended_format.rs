@@ -318,3 +318,37 @@ async fn cron_checks_field_ranges_lists_steps_and_names() {
             .unwrap_or_else(|e| panic!("{text:?}: {e}"));
     }
 }
+
+#[tokio::test]
+async fn duration_checks_whole_input_and_signed_nanosecond_bounds() {
+    let v=Validator::new();
+    let plan=v.compile::<&str>("duration").unwrap();
+    for text in [
+        "0","+0","-0","0s","+1h","-1h30m","05m","1h0m0s","1.5s",".5h",
+        "1ms2us3µs4μs5ns","0.000000001s","1.000000000000000000000000000s",
+        "0.0000000000025h","0.00000000005m","-0.001us",
+        "9223372036854775807ns","-9223372036854775808ns",
+        "2562047h47m16.854775807s","-2562047h47m16.854775808s",
+        "9223372036.854775807s","-9223372036.854775808s",
+    ] {
+        plan.check(&text).await.unwrap_or_else(|e|panic!("{text}: {e:?}"));
+    }
+    for text in [
+        "","00","1","1h30","s","1d","1H","1 M"," 1s","1s ","1s\n","一秒","１s",
+        "+","-","--1s","+1m-2s","1s+1s",".s","1.s","1..1s","1,5s","PT1H","NaN","inf",
+        "0.1ns","0.0000000001s","0.0000000000001h","1e6s","1s0.1ns","1\0s",
+        "9223372036854775808ns","-9223372036854775809ns",
+        "2562047h47m16.854775808s","-2562047h47m16.854775809s",
+        "9223372036854775807ns1ns","9223372036.8547758071s",
+        "18446744073709551615h","18446744073709551616ns",
+    ] {
+        assert!(matches!(plan.check(&text).await,Err(Error::Failed(_))),"{text}");
+    }
+    assert!(matches!(v.compile::<String>("duration=ms"),Err(Error::InvalidRuleExpression{..})));
+    for text in ["@every -1s","@every .5h","@every 0"] {
+        assert!(matches!(v.value(&text,"cron").await,Err(Error::Failed(_))));
+    }
+    v.value(&"1ns".repeat(20000),"duration").await.unwrap();
+    let too_precise=format!("0.{}1s","0".repeat(100000));
+    assert!(matches!(v.value(&too_precise,"duration").await,Err(Error::Failed(_))));
+}

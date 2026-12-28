@@ -9,6 +9,7 @@ mod compiled;
 mod derive;
 mod metrics;
 mod request;
+mod scene;
 mod schema;
 
 use metrics::Metrics;
@@ -53,6 +54,7 @@ pub mod __private {
 /// Configures rules, aliases, and validation extensions.
 pub struct Config {
     pub(crate) registry: Registry,
+    scenes: std::collections::BTreeMap<String, Arc<Paths>>,
     cache: Limits,
     depth: usize,
     fail_fast: bool,
@@ -88,6 +90,7 @@ impl Config {
     pub fn try_new() -> Result<Self, Error> {
         Ok(Self {
             registry: Registry::new()?,
+            scenes: Default::default(),
             depth: crate::core::MAX_DEPTH,
             fail_fast: false,
             cache: Limits {
@@ -247,6 +250,7 @@ impl Clone for Shared {
     fn clone(&self) -> Self {
         let config = Config {
             registry: self.config.registry.clone(),
+            scenes: self.config.scenes.clone(),
             ..self.config
         };
         Self::new(config, self.schema.clone())
@@ -326,11 +330,7 @@ impl Validator {
         I: IntoIterator<Item = S> + Send,
         S: AsRef<str>,
     {
-        let paths = Paths::new(fields);
-        let fields = paths.index().with_keys();
-        let context = self.execution(Context::partial(&fields));
-        let result = self.__run(value, context).await;
-        fields.finish(value, result, self.shared.config.fail_fast)
+        self.selected(value, &Paths::new(fields)).await
     }
 
     /// Validates every field except the selected relative Rust field paths.

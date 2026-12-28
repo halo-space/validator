@@ -24,6 +24,8 @@ jobs:
             flags: "--no-default-features --features format"
           - name: network
             flags: "--no-default-features --features network"
+          - name: graphemes
+            flags: "--no-default-features --features graphemes"
           - name: all
             flags: "--all-features"
     name: Stable / ${{ matrix.name }}

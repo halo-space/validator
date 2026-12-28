@@ -15,8 +15,8 @@
 - String: `contains`, `containsany`, `containsrune`, `excludes`, `excludesall`, `excludesrune`, `startswith`, `endswith`, `startsnotwith`, `endsnotwith`, `ascii`, `printascii`, `multibyte`, `alpha`, `alphaspace`, `alphaunicode`, `alphanum`, `alphanumspace`, `alphanumunicode`, `numeric`, `number`, `lowercase`, `uppercase`, `boolean`
 
   对于字符串，`number` 只接受 ASCII 数字，`numeric` 还允许前导正负号和小数部分。对于原生数值，两者都接受整数和有限浮点数。NaN 及正负无穷会使这两条规则校验失败，返回 `Error::Failed`。`check_serde` 在执行规则前就会拒绝非有限浮点数，返回 `Error::InvalidData`。
-- Format: `email`, `regex`, `json`, `datetime`, `e164`, `base32`, `base64`, `base64url`, `base64rawurl`, `hexadecimal`, `url_encoded`, `html`, `html_encoded`, `jwt`, `mac`, `semver`, `origin`, `datauri`, `latitude`, `longitude`, `ssn`, `md4`, `md5`, `sha256`, `sha384`, `sha512`, `ripemd128`, `ripemd160`, `tiger128`, `tiger160`, `tiger192`, `eth_addr`, `mongodb`, `mongodb_connection_string`, `dns_rfc1035_label`, `cve`, `cron`, `ein`, `bic_iso_9362_2014`, `bic`, `isbn`, `isbn10`, `isbn13`, `issn`, `credit_card`, `luhn_checksum`, `hexcolor`, `rgb`, `rgba`, `hsl`, `hsla`, `cmyk`
-- Network: `url`, `uri`, `http`, `https`, `ip`, `ipv4`, `ipv6`, `cidr`, `cidrv4`, `cidrv6`, `hostname`, `hostname_port`, `hostname_rfc1123`, `fqdn`, `port`, `uuid`, `uuid3`, `uuid4`, `uuid5`, `uuid_rfc4122`, `uuid3_rfc4122`, `uuid4_rfc4122`, `uuid5_rfc4122`, `ulid`, `tcp4`, `tcp6`, `tcp`, `udp4`, `udp6`, `udp`
+- Format: `email`, `regex`, `json`, `datetime`, `e164`, `base32`, `base64`, `base64url`, `base64rawurl`, `hexadecimal`, `url_encoded`, `html`, `html_encoded`, `jwt`, `mac`, `semver`, `origin`, `datauri`, `latitude`, `longitude`, `ssn`, `md4`, `md5`, `sha256`, `sha384`, `sha512`, `ripemd128`, `ripemd160`, `tiger128`, `tiger160`, `tiger192`, `eth_addr`, `mongodb`, `mongodb_connection_string`, `dns_rfc1035_label`, `cve`, `cron`, `duration`, `ein`, `bic_iso_9362_2014`, `bic`, `isbn`, `isbn10`, `isbn13`, `issn`, `credit_card`, `luhn_checksum`, `hexcolor`, `rgb`, `rgba`, `hsl`, `hsla`, `cmyk`
+- Network: `url`, `uri`, `http`, `https`, `ip`, `ipv4`, `ipv6`, `cidr`, `cidrv4`, `cidrv6`, `hostname`, `hostname_port`, `hostname_rfc1123`, `fqdn`, `port`, `uuid`, `uuid3`, `uuid4`, `uuid5`, `uuid7`, `uuid_rfc4122`, `uuid3_rfc4122`, `uuid4_rfc4122`, `uuid5_rfc4122`, `ulid`, `tcp4`, `tcp6`, `tcp`, `udp4`, `udp6`, `udp`
 - Alias: `iscolor`
 
 原生布尔值、JSON 和 Schema 共用布尔语义。`false` 和 `true` 都满足 `required`，只有 `false` 是默认值并会被 `omitempty` 跳过。缺失字段和 `null` 不满足 `required`。跨字段存在性检查同样遵循此约定。
@@ -49,7 +49,7 @@
 | 规则 | 参数 | 支持的数据 |
 | --- | --- | --- |
 | `required`, `isdefault`, `omitempty` | 无参数 | 任意 `Value` |
-| `length` | 命名参数 `exact`, `min`, `max` | 字符串和集合 |
+| `length` | 命名参数 `exact`、`min`、`max`，可选 `unit` | 字符串、集合和数值，仅字符串接受 `unit` |
 | `min`, `max` | 一个文本参数 | 字符串、集合、`int`、`uint`、`float` |
 | `range` | 必填命名参数 `min`, `max` | 字符串、集合、`int`、`uint`、`float` |
 | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` | 可选 `value`；有序时间规则可以省略 | 字符串、集合、数值及受支持的时间比较 |
@@ -79,7 +79,7 @@ unique(email,profile.id)
 
 有序比较和尺寸类规则会根据字段类型分派：
 
-- 字符串按字符数量比较。
+- 字符串默认按 Unicode 标量值数量比较。
 - `Vec`、数组、切片、Map 按元素数量比较。
 - 有符号整数、无符号整数、浮点数分别按自己的数值族处理。
 - `std::time::SystemTime` 支持无参数时间比较，也支持同类型 `*_field` 字段间比较。
@@ -99,7 +99,21 @@ Choice 类规则会根据字段类型分派，当前支持字符串、有符号�
 URL 和 URI 使用结构化解析器。`hostname` 遵循 RFC952，`hostname_rfc1123` 允许数字开头。`fqdn` 至少包含两段，最后一段以字母开头。各段均不能以连字符开头或结尾，末尾可以有一个根域点。`api.example.com.` 可以通过，`example-.com` 会失败。
 `port` 和 `hostname_port` 中的端口只能使用 ASCII 数字，取值范围为 1 到 65535。CIDR 前缀长度也只能使用 ASCII 数字。允许前导零，`+80` 和 `10.0.0.0/+8` 会校验失败。`uri` 拒绝原始空白字符和控制字符，包括 `#` 之后的片段。空格请使用 `%20` 编码。
 
-`cidr` 接受 IPv4 或 IPv6 address-prefix，`cidrv4` 额外要求 canonical network address。`mac` 支持 6、8、20 octet 链路层地址，`uuid4` / `uuid5` 的小写规则同时检查 version 和 RFC variant。
+`cidr` 接受 IPv4 或 IPv6 address-prefix，`cidrv4` 额外要求 canonical network address。`mac` 支持 6、8、20 octet 链路层地址，`uuid4` / `uuid5` / `uuid7` 的小写规则同时检查 version 和 RFC variant。
+
+### 字符串长度
+
+`length(exact=3,unit=bytes)` 检查 UTF-8 字节数。`length(min=1,max=20,unit=chars)` 检查 Unicode 标量值数量。两种单位都支持最小构建。`unit=graphemes` 按扩展字素簇计数，需开启 `graphemes` 功能。校验器直接读取原文，例如 `"e\u{301}"` 有 3 个字节、2 个标量值和 1 个字素簇。
+
+字符串字段可写 `#[validate(length(max = 80, unit = "bytes"))]`。要校验集合内的每个字符串，用 `dive(...)` 包裹该规则。限制集合元素数量时省略 `unit`。显式指定单位时，自定义 `Value` 需要提供 `Kind::String` 和 `string()`。单位无效、未开启字素簇支持却使用该单位，或已知类型不匹配时，预检返回 `Error::InvalidRuleExpression`。长度超限时，错误参数会保留 `unit`。独立的 `min`、`max` 和 `range` 规则不变。详见[完整示例](usage-manual.zh-CN.md#字符串长度)。
+
+### UUID v7 和时长文本
+
+`uuid7` 属于 `network` 组。它沿用小写十六进制和 8-4-4-4-12 分组格式，按 [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.7) 检查版本位和变体位。第三组首位须为 `7`，第四组首位须为 `8`、`9`、`a` 或 `b`。不检查时间戳是否接近当前时间。
+
+`duration` 属于 `format` 组。开头的可选正负号作用于整个时长。支持单独的 `0` 或多段带单位的十进制数，单位为 `ns`、`us`、`µs`、`μs`、`ms`、`s`、`m` 和 `h`。小数点后必须有数字，每段都要能精确表示为整数纳秒，总和须在 `i64` 纳秒范围内。`-1h30m`、`.5s` 和 `250ms` 有效。`1d`、`0.1ns`、`1 s` 和 `9223372036854775808ns` 无效。`cron` 的间隔语法保持原样。
+
+两条规则均不接受参数，所属功能组默认开启。若自定义规则或别名已经使用这些名称，需要给扩展改名或关闭对应功能组。
 
 ### Cron 表达式
 
