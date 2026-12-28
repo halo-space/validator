@@ -601,3 +601,106 @@ async fn sibling_length_never_hides_element_reads_or_invalid_input() {
         Err(Error::InvalidData { .. })
     ));
 }
+
+#[tokio::test]
+async fn explicit_items_preserve_indices_strict_keys_and_counted_paths() {
+    let rows = json!({
+        "rules":"min=1",
+        "items":{"deny_unknown_fields":true,"fields":{
+            "details":{"fields":{"ids":{"type":"array","rules":"min=1"}}},
+            "copy":{"type":"array","rules":"eq_field=details.ids"}
+        }}
+    });
+    let v = Validator::with_schema(schema(json!({
+        "matrix":{"items":rows},
+        "full":{"rules":"required","fields":{"matrix":{"items":rows}}},
+        "lists":{"items":{"type":"array","rules":"length(exact=1)"}}
+    })));
+    let row = json!({"details":{"ids":[999],"ignored":true},"copy":[42]});
+    let mut data = json!({"matrix":[[row]],"full":{"matrix":[[row]]},"lists":[[999],["a"]]});
+    v.check_map(&data).await.unwrap();
+    same_projection(&v, &data).await;
+    data["matrix"] = json!([[null, 2, row, {"copy":[0,1],"details":{"ids":[999]},"a.b":true}],[]]);
+    data["full"]["matrix"][0][0]["copy"] = json!([2, 3]);
+    data["lists"] = json!([[999], [], [1, 2], null, "bad"]);
+    same_projection(&v, &data).await;
+    let errors = v
+        .check_serde(&data)
+        .await
+        .unwrap_err()
+        .into_fields()
+        .unwrap();
+    assert_eq!(
+        errors
+            .iter()
+            .map(|e| e.namespace().as_str())
+            .collect::<Vec<_>>(),
+        [
+            "full.matrix[0][0].copy",
+            "lists[1]",
+            "lists[2]",
+            "lists[3]",
+            "lists[4]",
+            "matrix[0][0]",
+            "matrix[0][1]",
+            "matrix[0][3].copy",
+            r#"matrix[0][3]["a.b"]"#,
+            "matrix[1]"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn explicit_items_keep_full_data_for_observers_and_object_rules() {
+    let v = Validator::with_schema(schema(json!({
+        "rows":{"items":{"fields":{"id":{"type":"uint"}}}},
+        "other":{"rules":"inspect"}
+    })))
+    .rule("inspect", Observe)
+    .unwrap();
+    let data = json!({"rows":[{"id":1,"extra":"visible"}],"other":true});
+    v.check_serde(&data).await.unwrap();
+    same_projection(&v, &data).await;
+
+    let v = Validator::with_schema(schema(json!({
+        "rows":{"items":{"rules":"length(exact=2)","fields":{"id":{"rules":"required"}}}}
+    })));
+    v.check_serde(&data).await.unwrap();
+    same_projection(
+        &v,
+        &json!({"rows":[{"id":1}, {}, null, {"extra":true,"a":0}]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn discarded_item_fields_still_reject_invalid_data() {
+    #[derive(Serialize)]
+    struct Input {
+        rows: Vec<Row>,
+    }
+    #[derive(Serialize)]
+    struct Row {
+        ignored: f64,
+    }
+    let v = Validator::with_schema(Config::new().fail_fast(true).bind(schema(json!({
+        "rows":{"items":{"fields":{"id":{"rules":"required"}}}}
+    }))));
+    let data = Input {
+        rows: vec![
+            Row { ignored: 0.0 },
+            Row {
+                ignored: f64::INFINITY,
+            },
+        ],
+    };
+    assert!(matches!(
+        v.check_serde(&data).await,
+        Err(Error::InvalidData { .. })
+    ));
+    let raw = RawValue::from_string(r#"{"rows":[{"other":{"k":1,"k":2}}]}"#.into()).unwrap();
+    assert!(matches!(
+        v.check_serde(&raw).await,
+        Err(Error::InvalidData { .. })
+    ));
+}

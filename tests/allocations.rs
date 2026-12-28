@@ -54,6 +54,7 @@ async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     #[cfg(feature = "network")]
     native_ip_budgets().await;
     context_budgets().await;
+    path_budgets().await;
     schema_budgets();
     entry_budgets().await;
     check_lookup_budgets().await;
@@ -435,6 +436,15 @@ async fn serde_budgets() {
     let extra = counts(&simple, &map).await;
     let unused = counts(&simple, &payload).await;
     let selected = counts(&partial, &payload).await;
+    let items = validator(json!({
+        "name":{"type":"string","rules":"required"},
+        "rows":{"rules":"min=1","items":{"fields":{"id":{"type":"uint","rules":"required"}}}}
+    }));
+    let projected = counts(&items, &payload).await;
+    assert!(
+        projected.0 <= selected.0 + 4 && projected.1 <= selected.1 + 1024,
+        "fields={selected:?} items.fields={projected:?}"
+    );
     let retained = counts(&keep, &serde_json::to_value(&payload).unwrap()).await;
     eprintln!(
         "serde calls/bytes: extra={extra:?} unused={unused:?} selected={selected:?} retained={retained:?}"
@@ -742,4 +752,47 @@ async fn context_budgets() {
         "binding a request and running warm built-in rules"
     );
     assert_eq!(Arc::strong_count(&tenant), 1);
+}
+
+async fn path_budgets() {
+    struct Reject(bool);
+    impl Rule for Reject {
+        async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+            if self.0 {
+                std::hint::black_box((field.namespace(), field.struct_namespace(), field.field()));
+            }
+            Ok(false)
+        }
+    }
+    #[derive(Validate)]
+    struct Item {
+        #[serde(rename = "wireID")]
+        #[validate(reject)]
+        id: u32,
+    }
+    #[derive(Validate)]
+    struct Input {
+        #[validate(dive(nested))]
+        items: Vec<Item>,
+    }
+    let input = Input {
+        items: (0..256).map(|id| Item { id }).collect(),
+    };
+    let measure = async |read| {
+        let v = Validator::new().rule("reject", Reject(read)).unwrap();
+        v.validate(&input).await.unwrap_err();
+        ALLOC.store(0, Relaxed);
+        BYTES.store(0, Relaxed);
+        let errors = v.validate(&input).await.unwrap_err().into_fields().unwrap();
+        let cost = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
+        assert_eq!(errors.len(), 256);
+        assert_eq!(errors[255].namespace().as_str(), "items[255].wireID");
+        cost
+    };
+    let silent = measure(false).await;
+    let read = measure(true).await;
+    assert!(
+        read.0 <= silent.0 + 4 && read.1 <= silent.1 + 512,
+        "silent={silent:?} read={read:?}"
+    );
 }

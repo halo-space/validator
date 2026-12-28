@@ -128,6 +128,22 @@ impl Context<'_> {
         })
     }
 
+    // Ask only when the child itself has dynamic keys. A parent registers
+    // direct flattened fields before any selection or rule runs. A normal
+    // nested field or a collection entry is a different object.
+    pub fn keys_registered(&self) -> bool {
+        let Some((parent, field)) = self.trail else {
+            return false;
+        };
+        let Some(names) = parent.names else {
+            return false;
+        };
+        let variant = parent
+            .trail
+            .filter(|(outer, _)| outer.depth == parent.depth);
+        names.registered(variant, field)
+    }
+
     pub fn active(&self) -> bool {
         self.selection.active()
     }

@@ -54,7 +54,13 @@ pub(super) fn named(
             ::core::result::Result::Ok(())
         }
     });
-    let preflight = flat.then(|| quote!(validator.__check_keys(self)?;));
+    let preflight = flat.then(|| {
+        quote! {
+            if !context.keys_registered() {
+                validator.__check_keys(self)?;
+            }
+        }
+    });
     Ok(Body {
         metadata: quote! {
             const __NAMES: #crate_path::__private::Names = #table;

@@ -1,22 +1,22 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap, hash_map::Entry as Slot};
 use std::fmt::Display;
 
 use super::{Entry, Key, Names, Variant};
-use crate::core::{Error, Map};
+use crate::core::{Context, Error, Map};
 use crate::traits::Selective;
 
 // Only dynamic keys need storage. Static names include the fields of
 // flattened nested records and are checked during const evaluation.
 pub struct Keys {
     fixed: &'static [Entry],
-    dynamic: BTreeSet<String>,
+    dynamic: HashMap<String, ()>,
 }
 
 impl Keys {
     pub(crate) fn new(fixed: &'static [Entry]) -> Self {
         Self {
             fixed,
-            dynamic: BTreeSet::new(),
+            dynamic: HashMap::new(),
         }
     }
 
@@ -65,13 +65,21 @@ impl Keys {
     }
 
     fn insert(&mut self, key: String) -> Result<(), Error> {
-        if Key::Flat(self.fixed).contains(&key) || self.dynamic.contains(&key) {
-            return Err(Error::InvalidData {
-                reason: format!("duplicate flattened field {key:?}"),
-            });
+        let duplicate = |key: &str| Error::InvalidData {
+            reason: format!("duplicate flattened field {key:?}"),
+        };
+        if Key::Flat(self.fixed).contains(&key) {
+            return Err(duplicate(&key));
         }
-        self.dynamic.insert(key);
-        Ok(())
+        // Entry retains the original spelling for diagnostics with a
+        // single lookup. Traversal order still comes from the input.
+        match self.dynamic.entry(key) {
+            Slot::Occupied(slot) => Err(duplicate(slot.key())),
+            Slot::Vacant(slot) => {
+                slot.insert(());
+                Ok(())
+            }
+        }
     }
 }
 
@@ -89,6 +97,7 @@ impl<T> Flatten for &Map<'_, T> {
 
 impl<K: Display, V> Flatten for Map<'_, BTreeMap<K, V>> {
     fn register(self, keys: &mut Keys) -> Result<(), Error> {
+        keys.dynamic.reserve(self.0.len());
         self.0
             .keys()
             .try_for_each(|key| keys.insert(key.to_string()))
@@ -97,6 +106,7 @@ impl<K: Display, V> Flatten for Map<'_, BTreeMap<K, V>> {
 
 impl<K: Display, V, S> Flatten for Map<'_, HashMap<K, V, S>> {
     fn register(self, keys: &mut Keys) -> Result<(), Error> {
+        keys.dynamic.reserve(self.0.len());
         self.0
             .keys()
             .try_for_each(|key| keys.insert(key.to_string()))
@@ -111,17 +121,41 @@ impl Names {
         variant
     }
 
-    pub fn payload(&self, name: &str) -> Result<Keys, Error> {
+    pub(in crate::core) fn registered(
+        &self,
+        arm: Option<(&Context<'_>, &str)>,
+        field: &str,
+    ) -> bool {
+        let variant = arm.map(|(outer, name)| (outer, self.variant(name)));
+        let scope = variant.map_or(self, |(_, v)| &v.fields);
+        match scope.entry(field).map(|e| &e.key) {
+            Some(Key::Flat(_)) => true,
+            // Internally tagged newtypes register the record with their tag.
+            // An untagged newtype only forwards registration from its parent.
+            // Follow that chain through the bounded traversal, never a wrapper.
+            Some(Key::Slot(None)) => variant.is_some_and(|(outer, v)| {
+                v.wrapper.is_none() && (v.tag.is_some() || (!v.skip && outer.keys_registered()))
+            }),
+            _ => false,
+        }
+    }
+
+    pub fn payload(&self, name: &str, registered: bool) -> Result<Option<Keys>, Error> {
         let Variant {
             fields,
             tag,
             wrapper,
-            ..
+            skip,
         } = self.variant(name);
+        // Keys::variant registers only the wrapper for externally and
+        // adjacently tagged variants. The payload still needs its own check.
+        if registered && wrapper.is_none() && !skip {
+            return Ok(None);
+        }
         let mut keys = Keys::new(fields.entries);
         if let (Some(tag), None) = (tag, wrapper) {
             keys.tag(tag)?;
         }
-        Ok(keys)
+        Ok(Some(keys))
     }
 }

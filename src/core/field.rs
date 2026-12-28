@@ -13,6 +13,7 @@ enum Source<'a> {
     Bound(&'a FieldMeta<'a>, Option<&'a Request>, &'a Context<'a>),
 }
 
+#[derive(Clone)]
 pub(crate) struct Paths {
     pub(super) rust: Namespace,
     pub(super) external: Option<Box<super::names::External>>,
@@ -27,7 +28,38 @@ impl From<Namespace> for Paths {
     }
 }
 
+impl Paths {
+    pub(crate) fn error(
+        self,
+        field: &str,
+        kind: super::Kind,
+        rule: &str,
+        reason: &str,
+        params: Params,
+    ) -> super::FieldError {
+        super::FieldError::new(
+            self,
+            field.to_owned(),
+            kind,
+            rule.to_owned(),
+            (rule != reason).then(|| reason.to_owned()),
+            params,
+        )
+    }
+}
+
 impl FieldMeta<'_> {
+    // A later rule may still borrow these paths. Once the group stops,
+    // transfer both names directly into the final error.
+    pub(super) fn error_paths(&mut self, context: &Context<'_>, last: bool) -> Paths {
+        let cached = if last {
+            self.namespace.take()
+        } else {
+            self.namespace.get().cloned()
+        };
+        cached.unwrap_or_else(|| context.paths(self.target))
+    }
+
     fn paths(&self, context: &Context<'_>) -> &Paths {
         self.namespace.get_or_init(|| context.paths(self.target))
     }

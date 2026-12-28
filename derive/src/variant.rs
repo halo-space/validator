@@ -178,8 +178,7 @@ pub(super) fn build(
         let preflight = flat.then(|| {
             quote! {
                 const { <Self as #path::__private::Selective>::__NAMES.check() }
-                {
-                    let keys = &mut #table.payload(#name)?;
+                if let ::core::option::Option::Some(keys) = &mut #table.payload(#name, context.keys_registered())? {
                     #keys
                 }
             }
@@ -187,8 +186,8 @@ pub(super) fn build(
         validation.push(quote! {
             #pattern => {
                 if context.includes(#name) {
-                    let context = &context.variant(#name);
                     #preflight
+                    let context = &context.variant(#name);
                     #validate
                 }
             }

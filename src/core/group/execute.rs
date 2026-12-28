@@ -1,7 +1,6 @@
 use crate::core::{
     Access, Context, Error, Field, FieldError, FieldParts, Items, Outcome, Params, Value,
 };
-use crate::field_error;
 use crate::target::FieldTarget;
 
 use super::model::{Action, Check, FieldMeta, Flow, Group, Leaf, Scope};
@@ -18,12 +17,12 @@ impl Group {
         preflight: bool,
         context: Context<'_>,
     ) -> Result<(), Error> {
-        let target = FieldMeta::new(FieldTarget::value());
+        let mut target = FieldMeta::new(FieldTarget::value());
         if preflight {
             self.declared_params::<V>(&target, Some(value), &context, Scope::default())?;
         }
         let mut errors = Vec::new();
-        self.run(&mut errors, &target, value, &context, Scope::default())
+        self.run(&mut errors, &mut target, value, &context, Scope::default())
             .await?;
         if errors.is_empty() {
             Ok(())
@@ -40,11 +39,11 @@ impl Group {
         context: &Context<'_>,
         access: &A,
     ) -> Result<Flow, Error> {
-        let target = FieldMeta::new(target);
+        let mut target = FieldMeta::new(target);
         let flow = self
             .run(
                 errors,
-                &target,
+                &mut target,
                 value,
                 context,
                 Scope {
@@ -66,11 +65,11 @@ impl Group {
         access: &A,
         items: &I,
     ) -> Result<Flow, Error> {
-        let target = FieldMeta::new(target);
+        let mut target = FieldMeta::new(target);
         let flow = self
             .run(
                 errors,
-                &target,
+                &mut target,
                 value,
                 context,
                 Scope {
@@ -86,12 +85,13 @@ impl Group {
     async fn run<V: Value>(
         &self,
         errors: &mut Vec<FieldError>,
-        target: &FieldMeta<'_>,
+        target: &mut FieldMeta<'_>,
         value: &V,
         context: &Context<'_>,
         scope: Scope<'_>,
     ) -> Result<Flow, Error> {
-        for step in &self.steps {
+        let mut steps = self.steps.iter();
+        while let Some(step) = steps.next() {
             let (name, params) = match step.action.as_ref() {
                 Action::Single(leaf) => {
                     match Self::evaluate_leaf(target, value, context, leaf, scope).await? {
@@ -111,9 +111,10 @@ impl Group {
                     }
                 }
             };
-            errors.push(field_error(
-                context,
-                target.target,
+            let paths =
+                target.error_paths(context, context.fail_fast || steps.as_slice().is_empty());
+            errors.push(paths.error(
+                target.target.field_name(),
                 value.kind(),
                 step.display.as_deref().unwrap_or(name),
                 name,

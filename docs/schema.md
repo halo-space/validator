@@ -183,6 +183,12 @@ The Schema is resolved and compiled before user serialization, so
 `MissingSchema` or invalid Schema configuration cannot be hidden by a custom
 serializer failure.
 
+Since 0.5.35, `items.fields` selects fields within each element. If only
+`id` is needed, unused text still passes through serialization checks
+without being stored in the temporary JSON object. Rules that need the
+whole object and extensions that can read an entire row retain that data.
+Array indices and strict unknown-key errors stay intact.
+
 For a field declared as `type: array` without `fields` or `items`, `check_serde` can
 count elements without storing the entire array when rules only check
 presence or length. For example, `min=1` still visits every element, so a

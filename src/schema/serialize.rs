@@ -8,7 +8,8 @@ mod sequence;
 use serde::ser::{Error as _, Serialize, Serializer};
 use serde_json::{Error, Result, Value, value::Serializer as Json};
 
-use super::compile::{Projection, Scope};
+use super::Entries;
+use super::compile::{Node, Projection, Scope};
 use object::{Object, Record};
 use sequence::Sequence;
 pub(super) use sequence::{Buffer, count};
@@ -29,6 +30,7 @@ pub(super) enum Plan<'a> {
     Full,
     Object(&'a Scope),
     Array(&'a Scope),
+    Items(&'a Node),
     Count,
     Discard,
     // Preserve the key of an undeclared field for a later validation error.
@@ -54,7 +56,7 @@ impl<'a> Plan<'a> {
             Self::Object(scope) => scope,
             // A map supplied in place of an array must keep its keys for
             // sibling presence and length checks until the type error is emitted.
-            Self::Count => return Self::Full,
+            Self::Count | Self::Items(_) => return Self::Full,
             _ => return self,
         };
         // Most rows have a handful of fields. Equality can reject different
@@ -75,7 +77,17 @@ impl<'a> Plan<'a> {
                 Self::Discard
             };
         };
+        Self::node(node)
+    }
+
+    fn node(node: &'a Node) -> Self {
         match node.projection {
+            Projection::Items => {
+                let Some(Entries::Array(item)) = node.entries.as_deref() else {
+                    unreachable!("compiled array item")
+                };
+                Self::Items(item)
+            }
             Projection::Count => Self::Count,
             Projection::Full => Self::Full,
             Projection::Fields => {
@@ -92,6 +104,7 @@ impl<'a> Plan<'a> {
     pub(super) fn item(self) -> Self {
         match self {
             Self::Array(scope) => Self::Object(scope),
+            Self::Items(item) => Self::node(item),
             Self::Count | Self::Discard => Self::Discard,
             _ => Self::Full,
         }

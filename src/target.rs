@@ -1,7 +1,6 @@
 use std::fmt::{self, Write as _};
 
-use crate::core::Context;
-use crate::{FieldError, Kind, Namespace, Params};
+use crate::Namespace;
 
 // Targets borrow local names. Context resolves the enclosing scopes on demand.
 #[derive(Clone, Copy)]
@@ -76,22 +75,4 @@ impl Path {
         self.bytes.push(b']');
         FieldTarget::new(std::str::from_utf8(&self.bytes).expect("path contains only UTF-8"))
     }
-}
-
-pub(crate) fn field_error(
-    context: &Context<'_>,
-    target: FieldTarget<'_>,
-    kind: Kind,
-    rule: &str,
-    reason: &str,
-    params: Params,
-) -> FieldError {
-    FieldError::new(
-        context.paths(target),
-        target.field_name.to_owned(),
-        kind,
-        rule.to_owned(),
-        (rule != reason).then(|| reason.to_owned()),
-        params,
-    )
 }

@@ -123,6 +123,8 @@ fields:
 Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`serde(rename_all)`、`serde(skip_serializing_if)` 和 `serde(flatten)`。
 `check_serde` 会先取得并编译 Schema，再调用用户的序列化实现，因此 `MissingSchema` 或非法 Schema 配置不会被自定义 serializer 错误遮住。
 
+从 0.5.35 起，`items.fields` 会按每一项的声明筛选字段。只校验 `id` 时，未使用的长文本仍经过序列化检查，但不必写入临时 JSON 对象。元素级规则需要完整对象或扩展规则可能读取整行时，校验器会保留相应内容。元素下标和严格模式下的未知键错误保持原样。
+
 声明 `type: array`、省略 `fields` 和 `items`，并且只检查非空或长度时，`check_serde` 可以只记录实际序列化的元素个数。即使 `min=1` 已经通过，后续元素中的非法数值和重复键仍会报错。显式写出 `fields: {}` 时，每一项仍须是对象。`unique` 等读取数组内容的规则会保留所需数据。
 
 同一对象中有两个字段序列化为相同的 JSON 键时，`check_serde` 返回 `Error::InvalidData`。这包括 `serde(flatten)`、`serde(rename)` 造成的同名字段，以及整数 `1` 和字符串 `"1"` 这样的 Map 键。不同对象可以使用相同键名，跳过序列化的字段不参与检查。提前转换成 `serde_json::Value` 后，`check_map` 无法发现已被覆盖的键。

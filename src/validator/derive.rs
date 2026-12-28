@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::core::{Access, Cached, Context, Flow, Group, Items, Spec};
 use crate::target::FieldTarget;
 use crate::traits::{Selective, Validate};
-use crate::{Error, FieldError, Kind, Params, Value, field_error, valid};
+use crate::{Error, FieldError, Kind, Params, Value, valid};
 
 use super::{Validator, cache::SpecKey};
 
@@ -161,9 +161,8 @@ impl Validator {
         context: &Context<'_>,
     ) -> Result<(), Error> {
         if value.is_none() {
-            errors.push(field_error(
-                context,
-                target,
+            errors.push(context.paths(target).error(
+                target.field_name(),
                 Kind::Option,
                 "required",
                 "required",

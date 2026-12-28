@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.34" }
+halo = { package = "halo-validator", version = "=0.5.35" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -74,6 +74,10 @@ struct Settings {
 对于 `Option<serde_json::Value>`，`Some(serde_json::Value::Null)` 和 `None` 都不满足 `required`，也都会命中 `required_if(status = "null")` 中对 `status` 的空值判断。`Some(false)` 仍满足 `required`。
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
+
+### 升级到 0.5.35
+
+现有调用、规则和字段选择器都可以继续使用。`check_serde` 会按需保留 `items.fields` 声明的字段。同一对象中的展开键会复用查重结果。自定义规则读取 `field.namespace()` 后，生成错误时会复用已解析的路径。
 
 ### 升级到 0.5.34
 
@@ -155,7 +159,7 @@ async fn main() {
 }
 ```
 
-示例中的 `serde::Serialize` 需要启用 Serde 的 `derive` 功能。若给 `profile` 加上 `#[serde(flatten)]`，外部路径会变为 `userName`，选择器仍为 `profile.user_name`。重名检查和动态 Map 的边界见[字段名称和错误路径](errors.zh-CN.md#字段名称和错误路径)。
+示例中的 `serde::Serialize` 需要启用 Serde 的 `derive` 功能。若给 `profile` 加上 `#[serde(flatten)]`，外部路径会变为 `userName`，选择器仍为 `profile.user_name`。同一次校验中，展开到同一对象的子结构体会复用外层的重名检查结果。即使 `partial` 仅选择一个 Map 键，也会检查其他键是否重名。重名检查和动态 Map 的边界见[字段名称和错误路径](errors.zh-CN.md#字段名称和错误路径)。
 
 ### 升级到 0.5.31
 
@@ -386,6 +390,8 @@ Validator::with_schema(schema).check_serde(&user).await?;
 ```
 
 从 `0.5.14` 起，`check_serde` 在一次 Serde 遍历中按 Schema 保留需要的数据。大型对象里有许多未声明字段时，可以减少临时内存。未声明字段仍会执行其 `Serialize` 实现，重复键、非有限浮点数、深度超限或序列化错误仍会导致 `Error::InvalidData`。即使开启 `fail_fast(true)`，也会在运行规则前检查输入。已有 `serde_json::Value` 时可直接使用 `check_map`。
+
+从 `0.5.35` 起，`items.fields` 也能按需保留数组元素中的字段。例如每行只校验 `id` 时，未声明的大段文本无需保存在临时 JSON 对象里。数组下标和严格模式下的未知字段错误保持原样。若元素规则需要对象长度，或自定义规则可能读取完整数据，校验器会保留相应内容。
 
 内置跨字段规则按实际读取需求保留目标值。例如 `name` 使用 `eq_field=copy` 时，同级数组 `rows` 仍能按子字段筛选。自定义规则可能读取任意同级字段，因此其所在作用域仍会保留所有已声明字段的完整值。
 

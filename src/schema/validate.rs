@@ -4,7 +4,7 @@ use serde_json::Value as JsonValue;
 
 use crate::core::{Context, Flow};
 use crate::target::{FieldTarget, Path};
-use crate::{Error, FieldError, Params, Value, field_error};
+use crate::{Error, FieldError, Params, Value};
 
 use super::access::Row;
 use super::compile::{Node, Projection, Scope};
@@ -163,13 +163,18 @@ impl<'a> Frame<'a> {
                     type_error(context, errors, target, raw, ty.name())?;
                     continue;
                 }
-                let value = Field::new(Some(raw), node.ty, false);
+                let projected = access.projected && node.projection != Projection::Full;
+                let value = Field::new(
+                    Some(raw),
+                    node.ty,
+                    projected && node.projection == Projection::Count,
+                );
                 if node.check(target, &value, access, context, errors).await? {
                     return Ok(Some(Child {
                         name: None,
                         node,
                         value: raw,
-                        projected: false,
+                        projected,
                     }));
                 }
             }
@@ -182,7 +187,7 @@ impl<'a> Frame<'a> {
                     name: Some(name),
                     node: field,
                     value: value.raw().expect("child with checked value"),
-                    projected: access.projected && field.projection == Projection::Fields,
+                    projected: access.projected && field.projection != Projection::Full,
                 }));
             }
         }
@@ -192,9 +197,8 @@ impl<'a> Frame<'a> {
             } else {
                 key_path.key(FieldTarget::new(path), name)
             };
-            errors.push(field_error(
-                context,
-                target,
+            errors.push(context.paths(target).error(
+                target.field_name(),
                 crate::Kind::Option,
                 UNKNOWN,
                 UNKNOWN,
@@ -221,6 +225,17 @@ impl<'a> Frame<'a> {
         self.row.reset(child.scope(), child.projected);
         match (child.value, child.node.entries.as_deref()) {
             (JsonValue::Array(values), Some(Entries::Array(item))) => {
+                // A plain object item has exactly the same type/null checks
+                // as an array row. Keep the explicit item for preflight, but
+                // reuse the row cursor instead of pushing a frame per item.
+                if item.ty == Some(super::Type::Object)
+                    && item.group.is_empty()
+                    && let Some(scope) = item.children.declared()
+                {
+                    self.row.reset(scope, child.projected);
+                    self.cursor = Cursor::Rows(values.iter().enumerate());
+                    return self.advance(path, context, errors);
+                }
                 self.cursor = Cursor::Array(item, values.iter().enumerate());
             }
             (JsonValue::Object(object), Some(Entries::Map { keys, values })) => {
@@ -277,9 +292,8 @@ pub(super) fn type_error(
     }
     let mut params = Params::new();
     params.insert("expected", expected);
-    errors.push(field_error(
-        context,
-        target,
+    errors.push(context.paths(target).error(
+        target.field_name(),
         raw.kind(),
         TYPE_FAILURE,
         TYPE_FAILURE,

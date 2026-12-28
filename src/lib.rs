@@ -19,5 +19,4 @@ mod valid;
 /// Public validation API. Import [validator::prelude] for common types.
 pub mod validator;
 
-pub(crate) use self::target::field_error;
 pub(crate) use self::validator::prelude::*;

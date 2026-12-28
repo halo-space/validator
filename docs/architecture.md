@@ -42,7 +42,12 @@ validation engine.
 
 Derive computes serialization names at compile time and stores metadata sorted by Rust name. Function pointers link nested types without expanding recursive collections. Selection and rule access use Rust paths. Each nested scope carries the metadata of the type being checked. Custom rules, callbacks and field errors resolve names from this shared traversal while it still distinguishes a map key from its value. The resolver uses static child metadata for callback paths extending beyond the active scope.
 
-Derive diagnoses duplicate local names. Const evaluation checks static names across flattened records. Flattened maps use a temporary set of keys that is dropped before rule execution.
+Derive diagnoses duplicate local names. Const evaluation checks static names across flattened records. The enclosing object checks dynamic keys in a temporary hash table before
+running rules. A directly flattened record can reuse that check through
+its traversal context. A wrapped enum payload has its own key space and
+checks its keys independently. The table does not survive the check or
+cross an await point. Even a single-key selection checks the full object
+for collisions.
 
 ## Enum dispatch
 
@@ -233,7 +238,13 @@ Duplicate keys, depth, finite floats, number ranges and embedded raw JSON
 are checked before any rule runs. A stored map key belongs to the output
 object. Only omitted keys need separate duplicate tracking.
 
-The compiler distinguishes complete values, selected fields and array counts.
+The compiler can retain a complete value, select named fields, apply a
+plan per array element or keep an array count. An explicit `items` node
+preserves each position and applies its own plan only when the parent
+allows projection. Plain object items with no item-level rules use the
+same row cursor as an array with `fields`. Item-specific rules still run
+before descent. Strict scopes retain unknown names for diagnostics.
+
 Only declared arrays without child fields or item declarations can use counts. The serializer
 visits each item and ignores length hints for counting. The private count
 representation preserves array type and emptiness. Validation reads it only
@@ -264,7 +275,11 @@ keys arrive and stop at the first duplicate. With `fail_fast(true)`, a
 failed rule can end validation before the remaining rows are loaded.
 
 Field errors own their paths. Only mapped errors allocate separate external paths. Aliases retain the displayed rule separately from the failure code.
-Nested validation updates the path in place and reuses the first error vector.
+A rule group renders the Rust and external paths lazily. If a rule reads
+them, the final failing step or a fail-fast exit can transfer the stored
+paths to its error. Earlier failures copy an observed pair so later steps
+can still borrow it. Each collection position has its own group execution.
+Nested validation reuses the first error vector.
 
 Numeric comparisons cache the parsed bounds by representation and keep
 the original text for error reports. Field namespaces are rendered on demand.

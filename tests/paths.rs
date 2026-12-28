@@ -367,3 +367,183 @@ async fn schema_escapes_path_syntax_in_nested_and_collection_fields() {
         assert_eq!(es[3].field(), "[0]");
     }
 }
+
+#[tokio::test]
+async fn flattened_nested_maps_register_each_key_once_per_run() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    struct Key(u32);
+    impl std::fmt::Display for Key {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            CALLS.fetch_add(1, Relaxed);
+            write!(f, "k{}", self.0 % 100)
+        }
+    }
+    #[derive(Validate)]
+    struct Leaf {
+        #[serde(flatten)]
+        map: BTreeMap<Key, u32>,
+    }
+    #[derive(Validate)]
+    #[serde(tag = "kind")]
+    enum Inner {
+        Active {
+            #[serde(flatten)]
+            #[validate(nested)]
+            leaf: Leaf,
+        },
+    }
+    #[derive(Validate)]
+    struct Outer {
+        #[serde(flatten)]
+        #[validate(nested)]
+        inner: Option<Inner>,
+    }
+    let leaf = Leaf {
+        map: (0..64).map(|i| (Key(i), i)).collect(),
+    };
+    let mut data = Outer {
+        inner: Some(Inner::Active { leaf }),
+    };
+    let v = Validator::new();
+    v.validate(&data).await.unwrap();
+    assert_eq!(CALLS.load(Relaxed), 64);
+    v.validate(&data).await.unwrap();
+    assert_eq!(CALLS.load(Relaxed), 128);
+    let Some(Inner::Active { leaf }) = &mut data.inner else {
+        unreachable!()
+    };
+    leaf.map.insert(Key(100), 42);
+    assert!(
+        matches!(v.validate(&data).await, Err(Error::InvalidData { reason }) if reason.contains("k0"))
+    );
+
+    #[derive(Validate)]
+    #[serde(untagged)]
+    enum Inline {
+        Data(#[validate(nested)] Leaf),
+    }
+    #[derive(Validate)]
+    struct Envelope {
+        #[serde(flatten)]
+        #[validate(nested)]
+        item: Inline,
+    }
+    let mut envelope = Envelope {
+        item: Inline::Data(Leaf {
+            map: (0..64).map(|i| (Key(i), i)).collect(),
+        }),
+    };
+    CALLS.store(0, Relaxed);
+    v.validate(&envelope).await.unwrap();
+    assert_eq!(CALLS.swap(0, Relaxed), 64);
+    v.validate(&envelope.item).await.unwrap();
+    assert_eq!(CALLS.load(Relaxed), 64);
+    let Inline::Data(leaf) = &mut envelope.item;
+    leaf.map.insert(Key(100), 42);
+    assert!(matches!(
+        v.validate(&envelope.item).await,
+        Err(Error::InvalidData { .. })
+    ));
+    assert!(matches!(
+        v.validate(&envelope).await,
+        Err(Error::InvalidData { .. })
+    ));
+}
+
+#[tokio::test]
+async fn wrapped_and_skipped_payloads_still_check_their_own_keys() {
+    use std::collections::HashMap;
+    #[derive(Validate)]
+    #[serde(tag = "kind", content = "payload")]
+    enum Event {
+        Wrapped {
+            id: String,
+            #[serde(flatten)]
+            extra: HashMap<String, String>,
+        },
+        #[serde(skip)]
+        Skipped {
+            id: String,
+            #[serde(flatten)]
+            extra: HashMap<String, String>,
+        },
+    }
+    #[derive(Validate)]
+    struct Root {
+        #[serde(flatten)]
+        #[validate(nested)]
+        event: Event,
+    }
+    let v = Validator::new();
+    let extra = HashMap::from([("id".to_owned(), "duplicate".to_owned())]);
+    for event in [
+        Event::Wrapped {
+            id: String::new(),
+            extra: extra.clone(),
+        },
+        Event::Skipped {
+            id: String::new(),
+            extra,
+        },
+    ] {
+        let data = Root { event };
+        assert!(
+            matches!(v.validate(&data).await, Err(Error::InvalidData { reason }) if reason.contains("id"))
+        );
+    }
+    let data = Root {
+        event: Event::Wrapped {
+            id: String::new(),
+            extra: HashMap::from([("kind".to_owned(), "separate".to_owned())]),
+        },
+    };
+    v.validate(&data).await.unwrap();
+}
+
+#[tokio::test]
+async fn each_failure_keeps_both_names_after_a_rule_reads_them() {
+    struct Inspect;
+    impl Rule for Inspect {
+        async fn check(&self, f: &Field<'_>) -> Result<bool, Error> {
+            assert_eq!(f.namespace().as_str(), "rows[0].wireID");
+            tokio::task::yield_now().await;
+            assert_eq!(f.struct_namespace().as_str(), "Batch.rows[0].id");
+            Ok(false)
+        }
+    }
+    #[derive(Validate)]
+    struct Entry {
+        #[serde(rename = "wireID")]
+        #[validate(all_checks)]
+        id: String,
+    }
+    #[derive(Validate)]
+    struct Batch {
+        #[validate(dive(nested))]
+        rows: Vec<Entry>,
+    }
+    let data = Batch {
+        rows: vec![Entry { id: String::new() }],
+    };
+    for fast in [false, true] {
+        let v = Validator::from(
+            Config::new()
+                .fail_fast(fast)
+                .rule("inspect", Inspect)
+                .unwrap()
+                .alias("all_checks", "inspect,required,inspect|min=1")
+                .unwrap(),
+        );
+        let errors = v.validate(&data).await.unwrap_err().into_fields().unwrap();
+        assert_eq!(errors.len(), if fast { 1 } else { 3 });
+        for error in errors {
+            assert_eq!(error.rule(), "all_checks");
+            assert_eq!(error.field(), "wireID");
+            assert_eq!(error.struct_field(), "id");
+            assert_eq!(error.namespace().as_str(), "rows[0].wireID");
+            assert_eq!(error.struct_namespace().as_str(), "Batch.rows[0].id");
+        }
+    }
+}

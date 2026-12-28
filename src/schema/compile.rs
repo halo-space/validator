@@ -99,11 +99,7 @@ impl Scope {
             }
         }
         for (_, node) in &mut self.fields {
-            if node.projection == Projection::Fields
-                && let Fields::Declared(scope) = &mut node.children
-            {
-                scope.bind_counts();
-            }
+            node.bind_counts();
         }
     }
 
@@ -154,7 +150,7 @@ fn counted(mut fields: &[(String, Node)], segments: &[String]) -> bool {
             .expect("validated sibling path");
         let node = &fields[index].1;
         match node.projection {
-            Projection::Full => return false,
+            Projection::Full | Projection::Items => return false,
             Projection::Count => return true,
             Projection::Fields => {
                 fields = &node.children.declared().expect("projected fields").fields
@@ -184,6 +180,7 @@ fn retain(fields: &mut [(String, Node)], name: &str, rest: &[String]) {
 pub(super) enum Projection {
     Full,
     Fields,
+    Items,
     Count,
 }
 
@@ -197,6 +194,22 @@ pub(super) struct Node {
 }
 
 impl Node {
+    fn bind_counts(&mut self) {
+        match self.projection {
+            Projection::Fields => {
+                if let Fields::Declared(scope) = &mut self.children {
+                    scope.bind_counts();
+                }
+            }
+            Projection::Items => {
+                if let Some(Entries::Array(item)) = self.entries.as_deref_mut() {
+                    item.bind_counts();
+                }
+            }
+            Projection::Full | Projection::Count => {}
+        }
+    }
+
     fn compile<'a>(
         field: &FieldDef,
         siblings: &'a BTreeMap<String, FieldDef>,
@@ -210,7 +223,7 @@ impl Node {
         };
         let mut item_paths = BTreeMap::new();
         let mut dynamic_targets = false;
-        let mut project_items = field.ty == Some(Type::Array) && field.entries.is_none();
+        let mut project_items = field.ty == Some(Type::Array);
         let group = Group::compile_with_fields(
             &field.exprs,
             registry,
@@ -270,7 +283,16 @@ impl Node {
                 Ok::<_, Error>(Box::new(compiled))
             })
             .transpose()?;
-        let projection = if project_items && item_fields.is_none() {
+        // An explicit item is itself a node. Preserve every position even
+        // when the parent only needs the length. Rules on the item decide
+        // which parts of that position the serializer may discard.
+        let projection = if let Some(Entries::Array(item)) = entries.as_deref() {
+            if project_items && item.projection != Projection::Full {
+                Projection::Items
+            } else {
+                Projection::Full
+            }
+        } else if project_items && item_fields.is_none() {
             Projection::Count
         } else if project_items
             || (field.ty == Some(Type::Object) && group.is_empty() && children.is_declared())
