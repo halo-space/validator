@@ -53,7 +53,9 @@ struct Labels {
 async fn warm_collection_allocations_and_spec_lookups_are_bounded() {
     #[cfg(feature = "network")]
     native_ip_budgets().await;
+    context_budgets().await;
     schema_budgets();
+    entry_budgets().await;
     check_lookup_budgets().await;
     text_budgets().await;
     execution_budgets().await;
@@ -698,4 +700,46 @@ fn schema_budgets() {
     let cost = (ALLOC.load(Relaxed), BYTES.load(Relaxed));
     assert!(cost.0 < 20 * N, "schema parse: {cost:?}");
     drop(std::hint::black_box(schema));
+}
+
+async fn entry_budgets() {
+    let validator = Validator::with_schema(Schema::from_yaml(
+        "fields: {xs: {items: {type: int, rules: gt=0}}, labels: {keys: {rules: required}, values: {type: string, rules: ascii}}}"
+    ).unwrap());
+    let labels = (0..2048)
+        .map(|i| (i.to_string(), json!("ok")))
+        .collect::<serde_json::Map<_, _>>();
+    let input = json!({"xs":vec![1;2048],"labels":labels});
+    validator.check_map(&input).await.unwrap();
+    ALLOC.store(0, Relaxed);
+    validator.check_map(&input).await.unwrap();
+    let calls = ALLOC.load(Relaxed);
+    assert!(calls < 64, "schema entries allocated {calls} times");
+}
+
+async fn context_budgets() {
+    use std::sync::Arc;
+
+    let tenant = Arc::new(42_u64);
+    let validator = Validator::new();
+    let plan = validator.compile::<i64>("min=1").unwrap();
+    validator.value(&1_i64, "min=1").await.unwrap();
+    plan.check(&1).await.unwrap();
+
+    ALLOC.store(0, Relaxed);
+    for _ in 0..32 {
+        let request = validator.with_context(Arc::clone(&tenant));
+        assert_eq!(*request.context::<u64>().unwrap(), 42);
+        request.value(&1_i64, "min=1").await.unwrap();
+        plan.with_context(Arc::clone(&tenant))
+            .check(&1)
+            .await
+            .unwrap();
+    }
+    let calls = ALLOC.load(Relaxed);
+    assert_eq!(
+        calls, 0,
+        "binding a request and running warm built-in rules"
+    );
+    assert_eq!(Arc::strong_count(&tenant), 1);
 }

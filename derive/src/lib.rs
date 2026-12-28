@@ -10,6 +10,7 @@ mod crate_path;
 mod generate;
 mod ident;
 mod model;
+mod names;
 mod parse;
 mod selection;
 mod types;
@@ -27,7 +28,7 @@ use self::parse::rules as parse_rules;
 use self::types::field_kind;
 use self::validate::reject_field_rules_inside_dive;
 
-#[proc_macro_derive(Validate, attributes(validate))]
+#[proc_macro_derive(Validate, attributes(validate, serde))]
 pub fn derive_validate(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
 
@@ -76,6 +77,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
     let mut exposed = BTreeSet::new();
     let mut access_paths = BTreeMap::new();
 
+    let mut names = names::Names::new(&crate_path, &attrs)?;
     let mut checks = Vec::new();
     let mut declarations = Vec::new();
     let mut access_arms = Vec::new();
@@ -124,6 +126,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
         };
         let field_name = canonical(field_ident);
         let rules = parse_rules(&field.attrs)?;
+        names.add(field, &rules)?;
         let lookup = selection::access(
             &crate_path,
             &rules,
@@ -225,22 +228,21 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
     }
     let borrow = syn::Lifetime::new(&format!("'{lifetime}"), name.span());
 
+    let (metadata, check, preflight) = names.generate(&name, !generics.params.is_empty());
     Ok(quote! {
+        #check
         impl #impl_generics #crate_path::Validate for #name #ty_generics #where_clause {
             async fn validate(
                 &self,
                 validator: &#crate_path::Validator,
             ) -> ::core::result::Result<(), #crate_path::Error> {
-                let context = validator.__context();
-                <Self as #crate_path::__private::Selective>::__validate_with_context(
-                    self,
-                    validator,
-                    &context,
-                ).await
+                validator.__run(self, validator.__context()).await
             }
         }
 
         impl #impl_generics #crate_path::__private::Selective for #name #ty_generics #where_clause {
+            #metadata
+
             fn __declares(
                 value: ::core::option::Option<&Self>,
                 selector: #crate_path::__private::Selector<'_>,
@@ -257,6 +259,7 @@ fn expand_validate(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> 
                 validator: &#crate_path::Validator,
                 context: &#crate_path::__private::Context<'_>,
             ) -> ::core::result::Result<(), #crate_path::Error> {
+                #preflight
                 let mut errors = ::std::vec::Vec::new();
 
                 #(#checks)*

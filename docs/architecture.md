@@ -38,6 +38,12 @@ rendering. In other words, reflection is only a field-access backend, not a new
 validation engine.
 
 
+## Field name mapping
+
+Derive computes serialization names at compile time and stores metadata sorted by Rust name. Function pointers link nested types without expanding recursive collections. Selection and rule access use Rust paths. The root projects errors after nested paths have been rebased, including early failures and struct callbacks. Custom rules resolve names on demand.
+
+Derive diagnoses duplicate local names. Const evaluation checks static names across flattened records. Flattened maps use a temporary set of keys that is dropped before rule execution.
+
 ## Configuration and extension boundary
 
 `Validator` owns validation execution and runtime caches. `Config` owns rules,
@@ -189,6 +195,18 @@ A frame remembers the next sibling and array
 index while child rules run. The traversal loop awaits each rule without
 boxing a recursive future for each object.
 
+### Schema collections
+
+Each collection position binds its rules once. Item and map value nodes may
+contain other collections or named fields. Entry rules have no implicit access
+to enclosing siblings. Named fields in an object resolve targets in that object.
+
+Array and map cursors live in reusable traversal frames. Each frame records
+where to resume after a child finishes. Map keys use the same JSON escaping
+as derive. A scope with `deny_unknown_fields` reports extra names after the
+declared fields. Projection can discard the contents of unknown keys while
+still validating their serialization. Fully retained parents keep their subtrees.
+
 ### Native IP addresses
 
 With the network feature, `ip`, `ipv4` and `ipv6` use the family of a native
@@ -212,7 +230,7 @@ are checked before any rule runs. A stored map key belongs to the output
 object. Only omitted keys need separate duplicate tracking.
 
 The compiler distinguishes complete values, selected fields and array counts.
-Only declared arrays without child fields can use counts. The serializer
+Only declared arrays without child fields or item declarations can use counts. The serializer
 visits each item and ignores length hints for counting. The private count
 representation preserves array type and emptiness. Validation reads it only
 inside projected subtrees. A fully retained parent and every `check_map`
@@ -241,8 +259,7 @@ at the original indices. Uniqueness checks grow their sets as distinct
 keys arrive and stop at the first duplicate. With `fail_fast(true)`, a
 failed rule can end validation before the remaining rows are loaded.
 
-Field errors own their paths. Identical runtime and Rust field names share
-storage. Aliases retain the displayed rule separately from the failure code.
+Field errors own their paths. Only mapped errors allocate separate external paths. Aliases retain the displayed rule separately from the failure code.
 Nested validation updates the path in place and reuses the first error vector.
 
 Numeric comparisons cache the parsed bounds by representation and keep
@@ -290,6 +307,14 @@ These are intentional limits in the current API surface:
   locale and response format.
 - Rust runtime reflection is not required from users. Field access is generated
   by `#[derive(Validate)]` and kept behind the public validation DSL.
+
+## Request state and caches
+
+Validator handles share configuration, schema, caches and statistics through an `Arc`. Binding data creates a new handle. Registering another rule or alias while handles coexist forks the registry and builds fresh expression, group, spec and schema caches. Prefer registering rules during startup.
+
+Each execution borrows the request data. Nested checks and collection entries propagate the borrow without cloning an `Arc` per element. The standard library's `Any` only checks the application data type during lookup. Input and rule dispatch continue to use `Value`, `Kind` and `Rule`.
+
+Preflight cannot see request data, so cache hits and misses have consistent semantics. Shared groups, schema trees and metrics never retain the bound data. An explicitly bound compiled handle and its clones retain the context for their own lifetimes.
 
 ## Collection paths
 

@@ -40,6 +40,7 @@ impl<'a> Row<'a> {
         self.scope = scope;
         self.projected = projected;
         self.object = None;
+        self.inline = Default::default();
         self.rest.take();
     }
 
@@ -68,6 +69,21 @@ impl<'a> Row<'a> {
         self.scope.fields[from..]
             .iter()
             .map(move |(name, field)| (name.as_str(), field, self.direct(object.get(name), field)))
+    }
+
+    pub(super) fn unknown(&self) -> impl Iterator<Item = &'a str> {
+        let scope = self.scope;
+        self.object
+            .filter(|_| scope.strict)
+            .into_iter()
+            .flat_map(|object| object.keys())
+            .filter(move |name| {
+                scope
+                    .fields
+                    .binary_search_by(|(key, _)| key.cmp(name))
+                    .is_err()
+            })
+            .map(String::as_str)
     }
 
     fn direct(&self, value: Option<&'a Value>, node: &Node) -> Field<'a> {

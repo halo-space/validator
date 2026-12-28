@@ -1,11 +1,11 @@
 use std::sync::{Arc, OnceLock};
 
-use crate::core::{Access, Items, Kind, Namespace, Params, Value};
+use crate::core::{Access, Items, Kind, Params, Value, field::Paths};
 use crate::target::FieldTarget;
 
 pub(crate) struct FieldMeta<'a> {
     pub(crate) target: FieldTarget<'a>,
-    pub(crate) namespace: OnceLock<Namespace>,
+    pub(crate) namespace: OnceLock<Paths>,
 }
 
 impl<'a> FieldMeta<'a> {

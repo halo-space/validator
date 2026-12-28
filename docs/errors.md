@@ -55,3 +55,26 @@ Each `FieldError` exposes:
 - `rule`
 - `reason`
 - `params`
+
+## Field names and error paths
+
+Suppose `User.profile` uses `#[validate(nested)]` and its child uses `#[serde(rename_all = "camelCase")]`.
+
+| Method | Nested | With `#[serde(flatten)]` on `profile` |
+| --- | --- | --- |
+| `field()` | `userName` | `userName` |
+| `struct_field()` | `user_name` | `user_name` |
+| `namespace()` | `profile.userName` | `userName` |
+| `struct_namespace()` | `User.profile.user_name` | `User.profile.user_name` |
+
+A field-level `rename` overrides `rename_all`. Both use the serialization direction. Deserialize-only names and aliases have no effect. The attributes work with `Validate` alone. Paths through a struct with a serialization rename or flatten omit the root type. Other paths retain the original Rust spelling. Array indices and ordinary map keys stay in place. Empty names and names containing path delimiters use JSON quoting, such as `["a.b"]`.
+
+Use Rust names in `partial`, `except`, `filter`, sibling references and `valid.field(...)`. Parameters retain their original values. Both `Field` and `FieldError` expose the two names. Fields marked `skip` or `skip_serializing` still run their rules and keep Rust diagnostics, as do errors on the flattened wrapper itself.
+
+### Flattening and collisions
+
+Pair `#[serde(flatten)]` with `#[validate(nested)]` for a nested record. Duplicate serialized names in one object, including statically known flattened fields, fail compilation. Optional and conditionally serialized fields reserve their declared names.
+
+Flattened `BTreeMap` and `HashMap` keys use their `Display` text. Entering the record checks these maps for collisions before running rules, even for a partial selection. Duplicate keys return `Error::InvalidData`. This requires scanning the flattened maps. Ordinary maps retain selective lookup.
+
+For opaque objects without `nested`, keys without a visible `Display` implementation, or custom serialization, use a bound schema and `check_serde` to check the actual output keys.

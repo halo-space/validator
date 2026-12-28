@@ -1,3 +1,4 @@
+use crate::core::{Keys, Names};
 use crate::{Error, Validator};
 use std::future::Future;
 
@@ -10,6 +11,15 @@ pub trait Validate: Sync {
 #[doc(hidden)]
 #[allow(missing_docs)]
 pub trait Selective: Sync {
+    const __NAMES: Names;
+    fn __names() -> &'static Names {
+        &Self::__NAMES
+    }
+
+    fn __keys(&self, _keys: &mut Keys) -> Result<(), Error> {
+        Ok(())
+    }
+
     #[doc(hidden)]
     fn __declares(value: Option<&Self>, selector: crate::core::Selector<'_>) -> bool;
 

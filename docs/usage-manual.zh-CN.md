@@ -75,6 +75,51 @@ struct Settings {
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
 
+### 升级到 0.5.32
+
+使用 Serde 改名时，客户端可以直接使用 `namespace()` 定位表单字段。需要带根类型的 Rust 路径时，改用 `struct_namespace()`。选择器、跨字段规则和结构体回调仍填写 Rust 字段名。没有改名或展开的路径保持原样。
+
+```rust
+use halo::validator::prelude::*;
+
+#[derive(Validate, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Profile {
+    #[validate(required)]
+    user_name: String,
+}
+
+#[derive(Validate, serde::Serialize)]
+struct User {
+    #[validate(nested)]
+    profile: Profile,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let user = User { profile: Profile { user_name: String::new() } };
+    let err = Validator::new()
+        .partial(&user, ["profile.user_name"])
+        .await
+        .unwrap_err();
+    let field = &err.fields().unwrap()[0];
+    assert_eq!(field.field(), "userName");
+    assert_eq!(field.struct_field(), "user_name");
+    assert_eq!(field.namespace().as_str(), "profile.userName");
+    assert_eq!(field.struct_namespace().as_str(), "User.profile.user_name");
+}
+```
+
+示例中的 `serde::Serialize` 需要启用 Serde 的 `derive` 功能。若给 `profile` 加上 `#[serde(flatten)]`，外部路径会变为 `userName`，选择器仍为 `profile.user_name`。重名检查和动态 Map 的边界见[字段名称和错误路径](errors.zh-CN.md#字段名称和错误路径)。
+
+### 升级到 0.5.31
+
+需要在校验中读取租户或当前用户时，可以按请求绑定上下文。原有校验调用不需要调整。完整示例见第 9 节。
+
+### 升级到 0.5.30
+
+已有 Schema 写法保持有效。新增的数组元素、动态 Map 与多余输入字段检查均按声明启用。详见第 8 节。
+
 ### 升级到 0.5.29
 
 - 长度比较只接受非负整数。例如在字符串或集合上使用 `max=-1`、`length(exact=-1)` 会在预检时返回 `Error::InvalidRuleExpression`。如需取消上限，请移除该上限参数或规则。有符号数的 `min=-1` 和字符串的 `eq=-1` 仍然有效。
@@ -325,6 +370,34 @@ Schema 的 JSON 配置禁止重复键。避免同时声明 `a.b` 和对象 `a` �
 
 Schema 类型支持 `string`、`boolean`、`int`、`uint`、`float`、`array` 和 `object`。
 
+### 逐项校验数组和 Map
+
+```rust
+use halo::validator::prelude::*;
+use serde_json::json;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let schema = Schema::from_yaml(r#"
+deny_unknown_fields: true
+fields:
+  emails:
+    items: {type: string, rules: [required, email]}
+  attributes:
+    keys: {rules: lowercase}
+    values: {type: string, rules: required}
+"#)?;
+    let validator = Validator::with_schema(schema);
+    validator.prepare()?;
+    let input = json!({"emails":["team@example.com"], "attributes":{"color":"blue"}});
+    validator.check_map(&input).await?;
+    validator.check_serde(&input).await?;
+    Ok(())
+}
+```
+
+`items` 校验每个数组元素，`keys` 和 `values` 分别校验 Map 的键和值。错误路径保留下标和键名，例如 `emails[1]`、`attributes["color"]`。开启 `deny_unknown_fields` 后，当前对象的额外字段会返回 `unknown` 错误。该选项默认关闭，不向下继承。详见 [Schema 校验](schema.zh-CN.md)。
+
 ## 9. Alias 和自定义规则
 
 Alias 用于复用规则组合：
@@ -352,6 +425,55 @@ let validator = Validator::new().rule("slug", Slug)?;
 ```
 
 参数化规则可以通过 `signature()` 声明参数，并在 `validate_params()` 中检查参数语义。参数预检不应依赖当前数据值，因为它可能在空值或 Schema 预编译阶段执行。
+
+### 请求级上下文
+
+将规则和预编译计划保存在应用中。每次请求从可信的业务数据构造一个 `Arc<T>`，用 `with_context` 得到本次使用的校验器。下面的规则要求发票的租户编号与当前租户一致。未绑定租户或类型错误时，该规则会返回校验失败。
+
+```rust
+use halo::validator::prelude::*;
+use std::sync::Arc;
+
+struct Tenant {
+    id: i64,
+}
+
+struct Owns;
+impl Rule for Owns {
+    async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+        Ok(field
+            .context::<Tenant>()
+            .is_some_and(|tenant| field.value().int() == Some(i128::from(tenant.id))))
+    }
+}
+
+#[derive(Validate)]
+struct Invoice {
+    #[validate(owns)]
+    tenant_id: i64,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let validator = Validator::new().rule("owns", Owns)?;
+    let plan = validator.compile::<i64>("owns")?;
+
+    let tenant = Arc::new(Tenant { id: 7 });
+    let request = validator.with_context(Arc::clone(&tenant));
+    request.validate(&Invoice { tenant_id: 7 }).await?;
+    assert!(request.value(&8_i64, "owns").await.unwrap_err().is_failed());
+    plan.with_context(tenant).check(&7).await?;
+    assert!(validator.context::<Tenant>().is_none());
+    Ok(())
+}
+```
+
+`T` 需要满足 `Send + Sync + 'static`。传入 `Arc<Tenant>` 后，取值时写 `context::<Tenant>()`。需要多项数据时，把用户、租户和服务句柄放进同一个业务结构体。
+
+- 字段规则使用 `field.context::<T>()`。结构体级检查使用 `valid.context::<T>()`。手写 `Validate` 时使用 `validator.context::<T>()`。
+- `validate`、`partial`、`except`、`filter`、`value`、`check_map` 和 `check_serde` 都传递当前请求的数据。嵌套校验和集合项使用同一个上下文。
+- `prepare()`、`compile()` 和 `Rule::validate_params` 都不读取请求数据。预编译计划需要在执行时单独调用 `plan.with_context(tenant).check(&value).await`。
+- 重复调用 `with_context` 只会替换新句柄的上下文。应用长期保存基础校验器和未绑定的计划，绑定后的句柄和它的副本只在请求内使用。
 
 ## 10. 国际化
 

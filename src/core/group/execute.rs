@@ -199,6 +199,7 @@ impl Group {
                 meta: target,
                 params,
                 value,
+                request: context.request,
             },
             context,
             scope.access,
@@ -223,6 +224,8 @@ impl Group {
                 meta: target,
                 params,
                 value,
+                // Preflight must give the same result before and after cache warmup.
+                request: None,
             },
             context,
             scope.access,

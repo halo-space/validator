@@ -31,9 +31,19 @@ pub(super) enum Plan<'a> {
     Array(&'a Scope),
     Count,
     Discard,
+    // Preserve the key of an undeclared field for a later validation error.
+    Unknown,
 }
 
 impl<'a> Plan<'a> {
+    pub(super) fn contents(self) -> Self {
+        if matches!(self, Self::Unknown) {
+            Self::Discard
+        } else {
+            self
+        }
+    }
+
     pub(super) fn keep(self) -> bool {
         !matches!(self, Self::Discard)
     }
@@ -59,7 +69,11 @@ impl<'a> Plan<'a> {
                 .map(|i| &fields[i])
         };
         let Some((_, node)) = found else {
-            return Self::Discard;
+            return if scope.strict {
+                Self::Unknown
+            } else {
+                Self::Discard
+            };
         };
         match node.projection {
             Projection::Count => Self::Count,
@@ -117,8 +131,8 @@ impl<'a> Output<'a> {
     #[inline]
     fn write<T: Serialize + ?Sized>(self, value: &T) -> Result<Value> {
         value.serialize(Self {
+            plan: self.plan.contents(),
             depth: next(self.depth)?,
-            ..self
         })
     }
 

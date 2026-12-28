@@ -63,6 +63,10 @@ Use `Config::depth` to lower the limit.
 Use `Config::default().fail_fast(true)` to [stop at the first error](docs/guide.md#stopping-at-the-first-error).
 The default still collects all field errors.
 
+Use `validator.with_context(Arc::clone(&tenant))` for checks that need request data. Requests share rules and caches. See [Request context](docs/extensions.md#request-context).
+
+For structs using Serde `rename`, `rename_all` or `flatten`, read the client path with `namespace()` and the Rust path with `struct_namespace()`. See [Field names and error paths](docs/errors.md#field-names-and-error-paths).
+
 ## Migrating from 0.4
 
 - Replace crate-root type imports and `halo::prelude::*` with `use halo::validator::prelude::*;`.
@@ -96,6 +100,7 @@ cargo run --example selective
 cargo run --example custom_rule
 cargo run --example custom_value
 cargo run --example struct_check
+cargo run --example context
 cargo run --example schema
 cargo run --example i18n
 ```

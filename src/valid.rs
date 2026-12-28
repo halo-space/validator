@@ -6,6 +6,7 @@ pub struct Valid<'a> {
     errors: &'a mut Vec<FieldError>,
     kind: &'a (dyn Fn(&str) -> Option<Kind> + Sync),
     invalid: Option<Error>,
+    pub(crate) request: Option<&'a crate::core::Request>,
 }
 
 impl<'a> Valid<'a> {
@@ -20,7 +21,14 @@ impl<'a> Valid<'a> {
             errors,
             kind,
             invalid: None,
+            request: None,
         }
+    }
+
+    /// Borrows the request data during a struct-level check.
+    /// An absent context or a different type returns `None`.
+    pub fn context<T: 'static>(&self) -> Option<&T> {
+        self.request?.downcast_ref()
     }
 
     /// Starts building an error for a relative field path.

@@ -85,6 +85,7 @@ impl Locale {
     pub(super) fn field_label<'a>(&'a self, error: &'a FieldError) -> &'a str {
         self.fields
             .get(error.field())
+            .or_else(|| self.fields.get(error.struct_field()))
             .map(String::as_str)
             .unwrap_or_else(|| error.field())
     }

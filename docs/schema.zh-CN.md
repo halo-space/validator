@@ -57,7 +57,7 @@ fields:
 
 每个中间 Schema 段都必须声明为 `object`；这项能力不会穿过 array。运行时中间段缺失或为 null 时，目标按缺失处理，同时保留终点字段声明的 `Kind`。Schema alias 可以包含点分字段规则，因为 alias 展开和路径校验都发生在 Schema Tree 编译阶段。单段目标按序列化字段名精确匹配，因此 `source-url` 这类名称仍然有效；包含 `.` 的目标固定表示嵌套路径。如果同一层还声明了同名字面点分字段，Schema 编译会直接拒绝歧义配置，而不是按查找优先级选择其中一个。
 
-Schema 配置采用严格模式：顶层只允许 `fields`，字段定义只允许 `type`、`rules` 和 `fields`。`type` 只接受 `string`、`boolean`、`int`、`uint`、`float`、`array`、`object`，只有 `object` 和 `array` 可以定义嵌套 `fields`。即使 `fields: {}` 为空，它仍然表示结构声明：省略 `type` 时推断为 `object`，标量类型配置空 `fields` 仍会报错，array 配置空 `fields` 时每个元素仍必须是 object；完全没有 `fields` 的 array 不限制元素必须是 object。未知键或未知类型返回 `Error::InvalidSchema`；不符合 Rule `Signature` 的参数在 Schema 编译时返回 `Error::InvalidRuleExpression`。语义参数也会在缓存 Schema Tree 构建时完成预检，早于根数据或字段数据的类型检查短路。
+Schema 配置采用严格模式：顶层要求 `fields`，可选 `deny_unknown_fields`。字段可使用 `type`、`rules`、`fields`、`items`、`keys`、`values` 和 `deny_unknown_fields`。`type` 只接受 `string`、`boolean`、`int`、`uint`、`float`、`array`、`object`，只有 `object` 和 `array` 可以定义嵌套 `fields`。即使 `fields: {}` 为空，它仍然表示结构声明：省略 `type` 时推断为 `object`，标量类型配置空 `fields` 仍会报错，array 配置空 `fields` 时每个元素仍必须是 object；同时没有 `fields` 和 `items` 的 array 不限制元素类型。未知键或未知类型返回 `Error::InvalidSchema`；不符合 Rule `Signature` 的参数在 Schema 编译时返回 `Error::InvalidRuleExpression`。语义参数也会在缓存 Schema Tree 构建时完成预检，早于根数据或字段数据的类型检查短路。
 
 Schema 面向 JSON/YAML 数据。它支持把 `datetime` 当成字符串规则使用，但不支持原生 `SystemTime` 值，也不支持 `type: time`。即使省略 `type`，`gt`、`gte`、`lt` 和 `lte` 也必须指定比较值，例如 `gt=0`。直接规则、别名和候选分支中缺少比较值时，`prepare()` 会返回 `Error::InvalidRuleExpression`。
 
@@ -88,7 +88,34 @@ fields:
 
 元素字段错误使用 `users[0].email` namespace；包括 `null` 在内的非对象元素使用 `users[0]` namespace 返回 `type` 错误。`unique: email` 是单字段列表简写。如果单字段或复合字段投影到的输入不符合子字段类型，unique 会跳过该元素的完整键，由子字段返回带索引的 `type` 错误；错误输入不会被误判成规则配置错误。
 
-可在启动时执行 `validator.prepare()?` 检查并缓存已绑定的 Schema。解析时最多允许 32 层子作用域，编译时再检查 `Config::depth` 配置的更低上限。每个声明了 `fields` 的对象或数组计为一层。底层解析器的限制也会生效。
+### 数组元素、动态 Map 和未知字段
+
+从 `0.5.30` 起，`items` 描述数组中的每一项，`keys` 和 `values` 分别描述动态 Map 的键和值。
+以下示例需要默认的 `format` 功能。
+
+```yaml
+deny_unknown_fields: true
+fields:
+  emails:
+    type: array
+    rules: min=1
+    items: { type: string, rules: [required, email] }
+  attributes:
+    type: object
+    keys: { rules: [required, lowercase] }
+    values: { type: string, rules: required }
+```
+
+- 数组本身的规则先执行，随后按下标校验元素。例如第二个邮箱出错时，路径是 `emails[1]`。可以省略 `type: array`，由 `items` 推断。
+- Map 的键固定为字符串。可以单独使用 `keys` 或 `values`，两者都声明时每项先检查键，再检查值。两种错误使用相同路径，例如 `attributes["a.b"]`。引号和反斜杠按 JSON 转义。Map 默认推断为 `object`。
+- `items` 和 `values` 还可以包含 `fields` 或更深层的集合。元素声明了类型时，显式的 `null` 会触发 `type` 错误。未声明类型时可使用 `required` 拒绝 `null`。普通具名字段仍将 `null` 视为缺失。
+- 同一个节点只能选用 `fields`、`items`、`keys` 与 `values` 组合这三种方式之一。数组使用 `fields` 时，仍按对象数组校验，并支持 `unique(id)`。元素本身没有具名兄弟字段，元素内部的 `fields` 可以互相引用。
+- 默认允许业务数据中存在额外字段。顶层或包含 `fields` 的节点可设置 `deny_unknown_fields: true`，只检查当前对象。对象数组逐个检查。校验完已声明字段后，多余键产生 `unknown` 字段错误。拼错 Schema 配置键始终返回 `InvalidSchema`。
+- `prepare()` 在读取数据前检查静态规则和参数，即使集合为空也能发现配置错误。`check_map` 和 `check_serde` 使用同一套规则。开启 `fail_fast` 后遇到首个字段错误即停止。
+
+### 编译与序列化
+
+可在启动时执行 `validator.prepare()?` 检查并缓存已绑定的 Schema。解析时最多允许 32 层子作用域，编译时再检查 `Config::depth` 配置的更低上限。每层 `fields`、`items` 或 Map 声明计为一层。同层的 `keys` 和 `values` 共用这一层。底层解析器的限制也会生效。
 
 `check_serde` 对序列化适配器的递归调用另设 128 层上限，包括未声明数据中的容器和包装层，超限返回 `Error::InvalidData`。自定义序列化代码内部的递归由实现者负责。
 
@@ -96,7 +123,7 @@ fields:
 Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`serde(rename_all)`、`serde(skip_serializing_if)` 和 `serde(flatten)`。
 `check_serde` 会先取得并编译 Schema，再调用用户的序列化实现，因此 `MissingSchema` 或非法 Schema 配置不会被自定义 serializer 错误遮住。
 
-声明 `type: array`、省略 `fields`，并且只检查非空或长度时，`check_serde` 可以只记录实际序列化的元素个数。即使 `min=1` 已经通过，后续元素中的非法数值和重复键仍会报错。显式写出 `fields: {}` 时，每一项仍须是对象。`unique` 等读取数组内容的规则会保留所需数据。
+声明 `type: array`、省略 `fields` 和 `items`，并且只检查非空或长度时，`check_serde` 可以只记录实际序列化的元素个数。即使 `min=1` 已经通过，后续元素中的非法数值和重复键仍会报错。显式写出 `fields: {}` 时，每一项仍须是对象。`unique` 等读取数组内容的规则会保留所需数据。
 
 同一对象中有两个字段序列化为相同的 JSON 键时，`check_serde` 返回 `Error::InvalidData`。这包括 `serde(flatten)`、`serde(rename)` 造成的同名字段，以及整数 `1` 和字符串 `"1"` 这样的 Map 键。不同对象可以使用相同键名，跳过序列化的字段不参与检查。提前转换成 `serde_json::Value` 后，`check_map` 无法发现已被覆盖的键。
 

@@ -57,6 +57,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 默认收集全部字段错误。使用 `Config::default().fail_fast(true)` 可开启[首个错误即返回](docs/guide.zh-CN.md#首个错误即返回)。
 
+需要按请求读取用户或租户数据时，使用 `validator.with_context(Arc::clone(&tenant))`。多个请求共享规则与缓存。见[请求级上下文](docs/extensions.zh-CN.md#请求级上下文)。
+
+使用 Serde 的 `rename`、`rename_all` 或 `flatten` 时，错误可以直接返回给客户端。用 `namespace()` 读取对外路径，用 `struct_namespace()` 排查 Rust 字段。详见[字段名称和错误路径](docs/errors.zh-CN.md#字段名称和错误路径)。
+
 ## 从 0.4 迁移
 
 - 将根级类型导入和 `halo::prelude::*` 改为 `use halo::validator::prelude::*;`。
@@ -91,6 +95,7 @@ cargo run --example selective
 cargo run --example custom_rule
 cargo run --example custom_value
 cargo run --example struct_check
+cargo run --example context
 cargo run --example schema
 cargo run --example i18n
 ```

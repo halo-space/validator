@@ -1,19 +1,48 @@
 use std::time::SystemTime;
 
 use super::group::FieldMeta;
-use super::{Access, Context, Items, Namespace, Params, Value};
+use super::{Access, Context, Items, Namespace, Params, Request, Value};
 use crate::target::namespace_for;
 
-enum Paths<'a> {
-    Given(&'a Namespace, &'a Namespace),
-    Deferred(&'a FieldMeta<'a>),
+enum Source<'a> {
+    Given {
+        namespace: &'a Namespace,
+        struct_namespace: &'a Namespace,
+        field: &'a str,
+        struct_field: &'a str,
+    },
+    Bound(&'a FieldMeta<'a>, Option<&'a Request>, &'a Context<'a>),
+}
+
+pub(crate) struct Paths {
+    rust: Namespace,
+    external: Option<Box<super::names::External>>,
+}
+
+impl FieldMeta<'_> {
+    fn paths(&self, context: &Context<'_>) -> &Paths {
+        self.namespace.get_or_init(|| {
+            let field = self.target.field_name;
+            if let Some(names) = context.names {
+                let path = context.path(field);
+                if let Some(external) = names.project(&path, field) {
+                    return Paths {
+                        rust: Namespace::new(namespace_for(names.ty, &path)),
+                        external: Some(external),
+                    };
+                }
+            }
+            Paths {
+                rust: Namespace::new(namespace_for(self.target.type_name, field)),
+                external: None,
+            }
+        })
+    }
 }
 
 /// The value and context supplied to a [`crate::Rule`].
 pub struct Field<'a> {
-    paths: Paths<'a>,
-    field: &'a str,
-    struct_field: &'a str,
+    source: Source<'a>,
     params: &'a Params,
     value: &'a dyn Value,
     access: Option<&'a dyn Access>,
@@ -25,6 +54,7 @@ pub(crate) struct FieldParts<'a> {
     pub(crate) meta: &'a FieldMeta<'a>,
     pub(crate) params: &'a Params,
     pub(crate) value: &'a dyn Value,
+    pub(crate) request: Option<&'a Request>,
 }
 
 impl<'a> Field<'a> {
@@ -38,9 +68,12 @@ impl<'a> Field<'a> {
         value: &'a dyn Value,
     ) -> Self {
         Self {
-            paths: Paths::Given(namespace, struct_namespace),
-            field,
-            struct_field,
+            source: Source::Given {
+                namespace,
+                struct_namespace,
+                field,
+                struct_field,
+            },
             params,
             value,
             access: None,
@@ -51,14 +84,12 @@ impl<'a> Field<'a> {
 
     pub(crate) fn for_validation(
         parts: FieldParts<'a>,
-        context: &Context<'_>,
+        context: &'a Context<'a>,
         access: Option<&'a dyn Access>,
         items: Option<&'a dyn Items>,
     ) -> Self {
         Self {
-            paths: Paths::Deferred(parts.meta),
-            field: parts.meta.target.field_name,
-            struct_field: parts.meta.target.field_name,
+            source: Source::Bound(parts.meta, parts.request, context),
             params: parts.params,
             value: parts.value,
             access,
@@ -67,32 +98,59 @@ impl<'a> Field<'a> {
         }
     }
 
+    /// Borrows the data bound by [crate::Validator::with_context] or
+    /// [crate::Compiled::with_context] during rule execution. Returns `None`
+    /// during preflight, without a context, or when the type differs.
+    pub fn context<T: 'static>(&self) -> Option<&T> {
+        match self.source {
+            Source::Given { .. } => None,
+            Source::Bound(_, request, _) => request?.downcast_ref(),
+        }
+    }
+
     /// Returns the runtime namespace for this field.
     pub fn namespace(&self) -> &Namespace {
-        match self.paths {
-            Paths::Given(path, _) => path,
-            Paths::Deferred(meta) => meta
-                .namespace
-                .get_or_init(|| Namespace::new(namespace_for(meta.target.type_name, self.field))),
+        match self.source {
+            Source::Given { namespace, .. } => namespace,
+            Source::Bound(meta, _, context) => {
+                let paths = meta.paths(context);
+                paths
+                    .external
+                    .as_ref()
+                    .map_or(&paths.rust, |e| &e.namespace)
+            }
         }
     }
 
     /// Returns the namespace based on Rust struct field names.
     pub fn struct_namespace(&self) -> &Namespace {
-        match self.paths {
-            Paths::Given(_, path) => path,
-            Paths::Deferred(_) => self.namespace(),
+        match self.source {
+            Source::Given {
+                struct_namespace, ..
+            } => struct_namespace,
+            Source::Bound(meta, _, context) => &meta.paths(context).rust,
         }
     }
 
     /// Returns the runtime field name.
     pub fn field(&self) -> &str {
-        self.field
+        match self.source {
+            Source::Given { field, .. } => field,
+            Source::Bound(meta, _, context) if context.mapped() => meta
+                .paths(context)
+                .external
+                .as_ref()
+                .map_or(meta.target.field_name, |e| &e.field),
+            Source::Bound(meta, ..) => meta.target.field_name,
+        }
     }
 
     /// Returns the Rust struct field name.
     pub fn struct_field(&self) -> &str {
-        self.struct_field
+        match self.source {
+            Source::Given { struct_field, .. } => struct_field,
+            Source::Bound(meta, ..) => meta.target.field_name,
+        }
     }
 
     /// Returns the parameters bound by the rule signature.

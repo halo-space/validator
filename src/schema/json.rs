@@ -162,7 +162,7 @@ impl<'de> Visitor<'de> for Strict<'_> {
                     "duplicate JSON object key '{key}'"
                 )));
             }
-            let value = map.next_value_seed(self.child(plan))?;
+            let value = map.next_value_seed(self.child(plan.contents()))?;
             if plan.keep() {
                 values.insert(key, value);
             } else {

@@ -2,8 +2,8 @@ use std::fmt::{self, Write as _};
 
 use crate::{Error, FieldError, Kind, Namespace, Params};
 
-// Generated fields and schema fields use the same name for both namespaces.
-// Only the public Field::new constructor can supply distinct names.
+// Keep Rust paths intact for selectors and sibling access. The root renders
+// external names after all nested errors have been rebased.
 #[derive(Clone, Copy)]
 #[doc(hidden)]
 pub struct FieldTarget<'a> {

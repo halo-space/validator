@@ -1,0 +1,5 @@
+error: unsupported Serde rename_all style
+ --> tests/ui/names_invalid.rs:4:22
+  |
+4 | #[serde(rename_all = "CamelCase")]
+  |                      ^^^^^^^^^^^

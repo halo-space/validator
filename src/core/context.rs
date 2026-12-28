@@ -4,24 +4,42 @@ use std::time::SystemTime;
 
 use super::{Error, FieldError, Fields, Namespace, Selection};
 
+// Only application state is type-erased. Value and rule dispatch continue
+// to use the validator's own types.
+pub(crate) type Request = std::sync::Arc<dyn std::any::Any + Send + Sync>;
+
 pub(crate) const MAX_DEPTH: usize = 32;
+const _: () = assert!(MAX_DEPTH <= u8::MAX as usize);
 
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct Context<'a> {
     now: SystemTime,
+    pub(crate) names: Option<&'static super::Names>,
+    pub(crate) request: Option<&'a Request>,
     selection: Selection<'a>,
-    // Only filters and depth diagnostics need rendered paths. Borrow each
-    // segment from its suspended parent instead of copying it per row.
+    // Filters, custom rules and depth diagnostics render paths on demand.
+    // Borrow each segment from its suspended parent instead of copying it per row.
     trail: Option<(&'a Context<'a>, &'a str)>,
-    depth: usize,
+    // Capped by MAX_DEPTH. Keep depth and fail_fast in the same word.
+    depth: u8,
     pub(crate) fail_fast: bool,
+}
+
+impl<'a> Context<'a> {
+    pub(crate) fn bind(mut self, fail_fast: bool, request: Option<&'a Request>) -> Self {
+        self.fail_fast = fail_fast;
+        self.request = request;
+        self
+    }
 }
 
 impl Context<'_> {
     pub fn new() -> Self {
         Self {
             now: SystemTime::now(),
+            names: None,
+            request: None,
             selection: Selection::Full,
             trail: None,
             depth: 0,
@@ -48,11 +66,6 @@ impl Context<'_> {
             selection: Selection::Filter(filter),
             ..Context::new()
         }
-    }
-
-    pub(crate) fn fail_fast(mut self, enabled: bool) -> Self {
-        self.fail_fast = enabled;
-        self
     }
 
     // Only call at a committed failure boundary. A failed alternative may
@@ -123,7 +136,7 @@ impl Context<'_> {
     }
 
     pub(crate) fn child<'a>(&'a self, field: &'a str, limit: usize) -> Result<Context<'a>, Error> {
-        if self.depth >= limit {
+        if usize::from(self.depth) >= limit {
             return Err(Error::InvalidData {
                 reason: format!(
                     "nested validation exceeds depth limit {limit} at '{}'",
@@ -136,6 +149,8 @@ impl Context<'_> {
             depth: self.depth + 1,
             fail_fast: self.fail_fast,
             now: self.now,
+            names: self.names,
+            request: self.request,
             selection: self.selection.child(field),
         })
     }
@@ -151,7 +166,12 @@ impl Context<'_> {
         append(path, field);
     }
 
-    fn path(&self, field: &str) -> String {
+    pub(crate) fn mapped(&self) -> bool {
+        self.names
+            .is_some_and(|names| names.mapped || self.trail.is_some())
+    }
+
+    pub(crate) fn path(&self, field: &str) -> String {
         let mut path = String::new();
         self.append_path(field, &mut path);
         path

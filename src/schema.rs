@@ -1,5 +1,6 @@
 mod access;
 mod compile;
+mod entries;
 mod items;
 mod json;
 mod parser;
@@ -20,15 +21,17 @@ use crate::core::{Expr, Registry};
 use crate::{Error, FloatKind, IntKind, Kind, UintKind, Value};
 
 pub(crate) use self::compile::{Input, Tree};
+use self::entries::Entries;
 use self::parser::{
     expressions as parse_expressions, fields as parse_fields, invalid, reject_unknown_keys,
 };
 
+pub(crate) const UNKNOWN: &str = "unknown";
 pub(crate) const TYPE_FAILURE: &str = "type";
 
 #[cfg(test)]
 pub(crate) fn internal_rule_names() -> impl Iterator<Item = &'static str> {
-    [TYPE_FAILURE].into_iter()
+    [TYPE_FAILURE, UNKNOWN].into_iter()
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +44,7 @@ pub struct Schema {
 struct Inner {
     id: String,
     depth: Depth,
+    strict: bool,
     fields: BTreeMap<String, FieldDef>,
 }
 
@@ -85,14 +89,15 @@ impl Schema {
                 self.inner.depth.level, self.inner.depth.path
             )));
         }
-        Tree::compile(&self.inner.fields, registry)
+        Tree::compile(&self.inner.fields, self.inner.strict, registry)
     }
 
     fn from_value(value: JsonValue) -> Result<Self, Error> {
         let object = value
             .as_object()
             .ok_or_else(|| invalid("schema must be an object"))?;
-        reject_unknown_keys(object, &["fields"], "schema")?;
+        reject_unknown_keys(object, &["fields", "deny_unknown_fields"], "schema")?;
+        let strict = parser::strict("schema", object)?;
         let mut depth = Depth::default();
         let fields = object
             .get("fields")
@@ -110,6 +115,7 @@ impl Schema {
         Ok(Self {
             inner: Arc::new(Inner {
                 id: fingerprint(&value),
+                strict,
                 fields,
                 depth,
             }),
@@ -190,6 +196,8 @@ struct FieldDef {
     ty: Option<Type>,
     exprs: Vec<Expr>,
     fields: Fields<BTreeMap<String, FieldDef>>,
+    entries: Option<Box<Entries<Self>>>,
+    strict: bool,
 }
 
 impl FieldDef {
@@ -209,30 +217,55 @@ impl FieldDef {
         }
         reject_unknown_keys(
             object,
-            &["type", "rules", "fields"],
+            &[
+                "type",
+                "rules",
+                "fields",
+                "items",
+                "keys",
+                "values",
+                "deny_unknown_fields",
+            ],
             &format!("field '{name}'"),
         )?;
-        let fields = match object.get("fields") {
-            Some(fields) => {
-                if level >= crate::core::MAX_DEPTH {
-                    return Err(invalid(format!(
-                        "schema exceeds depth limit {} at '{name}'",
-                        crate::core::MAX_DEPTH
-                    )));
-                }
-                if level + 1 > depth.level {
-                    depth.level = level + 1;
-                    name.clone_into(&mut depth.path);
-                }
-                Fields::Declared(parse_fields(name, fields, level + 1, depth)?)
-            }
-            None => Fields::Absent,
-        };
+        let fixed = object.contains_key("fields");
+        let array = object.contains_key("items");
+        let map = object.contains_key("keys") || object.contains_key("values");
+        if (fixed && (array || map)) || (array && map) {
+            return Err(invalid(format!(
+                "field '{name}' must choose one of 'fields', 'items', or 'keys'/'values'"
+            )));
+        }
+        if object.contains_key("deny_unknown_fields") && !fixed {
+            return Err(invalid(format!(
+                "field '{name}' requires 'fields' for 'deny_unknown_fields'"
+            )));
+        }
+        let strict = parser::strict(name, object)?;
         let ty = object
             .get("type")
             .map(|value| Type::from_value(name, value))
             .transpose()?
-            .or(fields.is_declared().then_some(Type::Object));
+            .or_else(|| {
+                if array {
+                    Some(Type::Array)
+                } else {
+                    (fixed || map).then_some(Type::Object)
+                }
+            });
+        if (array && ty != Some(Type::Array)) || (map && ty != Some(Type::Object)) {
+            return Err(invalid(format!(
+                "field '{name}' requires an array for 'items' or an object for 'keys'/'values'"
+            )));
+        }
+        if fixed || array || map {
+            depth.enter(name, level)?;
+        }
+        let fields = match object.get("fields") {
+            Some(fields) => Fields::Declared(parse_fields(name, fields, level + 1, depth)?),
+            None => Fields::Absent,
+        };
+        let entries = Entries::parse(name, object, level + 1, depth)?;
         if fields.is_declared() && !matches!(ty, Some(Type::Array | Type::Object)) {
             return Err(invalid(format!(
                 "field '{name}' can define nested fields only for type 'object' or 'array'"
@@ -244,7 +277,13 @@ impl FieldDef {
             .transpose()?
             .unwrap_or_default();
 
-        Ok(Self { ty, exprs, fields })
+        Ok(Self {
+            ty,
+            exprs,
+            fields,
+            entries,
+            strict,
+        })
     }
 }
 

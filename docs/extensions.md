@@ -54,6 +54,52 @@ not hide `*_field` or other field-dependent rules; use the explicit derive rule
 instead. Schema aliases can contain field-dependent rules because Schema fields
 are available when its execution tree is compiled.
 
+## Request context
+
+Pass an `Arc<T>` to `with_context` to get a handle that shares the validator's caches. The application type must implement `Send + Sync + 'static`. This example compares an invoice's tenant with the tenant from the request session.
+
+```rust
+use halo::validator::prelude::*;
+use std::sync::Arc;
+
+struct Tenant {
+    id: i64,
+}
+
+struct Owns;
+impl Rule for Owns {
+    async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+        Ok(field
+            .context::<Tenant>()
+            .is_some_and(|tenant| field.value().int() == Some(i128::from(tenant.id))))
+    }
+}
+
+#[derive(Validate)]
+struct Invoice {
+    #[validate(owns)]
+    tenant_id: i64,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let validator = Validator::new().rule("owns", Owns)?;
+    let plan = validator.compile::<i64>("owns")?;
+
+    let tenant = Arc::new(Tenant { id: 7 });
+    let request = validator.with_context(Arc::clone(&tenant));
+    request.validate(&Invoice { tenant_id: 7 }).await?;
+    assert!(request.value(&8_i64, "owns").await.unwrap_err().is_failed());
+    plan.with_context(tenant).check(&7).await?;
+    assert!(validator.context::<Tenant>().is_none());
+    Ok(())
+}
+```
+
+Use `field.context::<Tenant>()` inside rules and `valid.context::<Tenant>()` in struct checks. A handwritten `Validate` implementation can call `validator.context::<Tenant>()`. Each returns `None` for missing data or a type mismatch. Handle that case explicitly.
+
+Keep request-dependent decisions in `check`. Preflight always sees `None`, including calls to `validate_params`. Even on a bound validator, `compile` returns a plan independent of request data. Bind the plan when you run it. Keep only unbound validators and plans in long-lived application state.
+
 ## Custom Rules
 
 Custom rules implement the `Rule` trait and are registered directly on

@@ -1,0 +1,11 @@
+error: duplicate serialized field name "userName"
+ --> tests/ui/names_duplicate.rs:8:5
+  |
+8 |     other: String,
+  |     ^^^^^
+
+error: first mapped here
+ --> tests/ui/names_duplicate.rs:6:5
+  |
+6 |     user_name: String,
+  |     ^^^^^^^^^

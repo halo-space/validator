@@ -8,6 +8,7 @@ mod cache;
 mod compiled;
 mod derive;
 mod metrics;
+mod request;
 mod schema;
 
 use metrics::Metrics;
@@ -42,8 +43,8 @@ pub mod valid {
 pub mod __private {
     pub use super::derive::Plan;
     pub use crate::core::{
-        Access, Context, FieldRef, Inspect, Map, Projection, RawParams, Resolve, Segment, Select,
-        Selector, Shape, Spec,
+        Access, Context, FieldRef, Flatten, Inspect, Key, Keys, Map, NameEntry as Entry, Names,
+        Projection, RawParams, Resolve, Segment, Select, Selector, Shape, Spec,
     };
     pub use crate::target::{FieldTarget, Path};
     pub use crate::traits::Selective;
@@ -188,7 +189,14 @@ impl Default for Config {
 
 /// Executes validation with configured rules, aliases, schemas, and caches.
 pub struct Validator {
-    pub(crate) config: Config,
+    shared: Arc<Shared>,
+    request: Option<crate::core::Request>,
+}
+
+// All cached objects live on this side of the boundary. Nothing here
+// references a request or a Validator handle.
+struct Shared {
+    config: Config,
     schema: Option<Schema>,
     expression_cache: Cache<Arc<str>, Vec<Expr>>,
     compiled_cache: Cache<Arc<str>, Group>,
@@ -218,6 +226,33 @@ pub struct Stats {
     pub schema_misses: u64,
 }
 
+impl Shared {
+    fn new(config: Config, schema: Option<Schema>) -> Self {
+        let cache = config.cache;
+        Self {
+            config,
+            schema,
+            expression_cache: Cache::new(cache.expression),
+            compiled_cache: Cache::new(cache.compiled),
+            spec_cache: Cache::new(cache.spec),
+            schema_cache: schema::Cache::default(),
+            metrics: Metrics::default(),
+        }
+    }
+}
+
+// Adding rules to an already shared validator forks its configuration.
+// A new registry must never reuse groups compiled against the old one.
+impl Clone for Shared {
+    fn clone(&self) -> Self {
+        let config = Config {
+            registry: self.config.registry.clone(),
+            ..self.config
+        };
+        Self::new(config, self.schema.clone())
+    }
+}
+
 impl Validator {
     /// Creates a validator with all built-in rules and aliases.
     pub fn new() -> Self {
@@ -236,21 +271,15 @@ impl Validator {
     }
 
     fn build(config: Config, schema: Option<Schema>) -> Self {
-        let cache = config.cache;
         Self {
-            config,
-            schema,
-            expression_cache: Cache::new(cache.expression),
-            compiled_cache: Cache::new(cache.compiled),
-            spec_cache: Cache::new(cache.spec),
-            schema_cache: schema::Cache::default(),
-            metrics: Metrics::default(),
+            shared: Arc::new(Shared::new(config, schema)),
+            request: None,
         }
     }
 
     /// Returns a snapshot of cache hits and misses.
     pub fn stats(&self) -> Stats {
-        self.metrics.snapshot()
+        self.shared.metrics.snapshot()
     }
 
     /// Creates a validator configured to execute the supplied dynamic schema.
@@ -264,7 +293,7 @@ impl Validator {
     pub async fn validate<T: Validate>(&self, value: &T) -> Result<(), Error> {
         let mut result = value.validate(self).await;
         // Handwritten implementations can return a batch of failures.
-        if self.config.fail_fast
+        if self.shared.config.fail_fast
             && let Err(Error::Failed(errors)) = &mut result
         {
             errors.truncate(1);
@@ -299,9 +328,9 @@ impl Validator {
     {
         let paths = Paths::new(fields);
         let fields = paths.index().with_keys();
-        let context = Context::partial(&fields).fail_fast(self.config.fail_fast);
-        let result = value.__validate_with_context(self, &context).await;
-        fields.finish(value, result, self.config.fail_fast)
+        let context = self.execution(Context::partial(&fields));
+        let result = self.__run(value, context).await;
+        fields.finish(value, result, self.shared.config.fail_fast)
     }
 
     /// Validates every field except the selected relative Rust field paths.
@@ -313,9 +342,9 @@ impl Validator {
     {
         let paths = Paths::new(fields);
         let fields = paths.index();
-        let context = Context::except(&fields).fail_fast(self.config.fail_fast);
-        let result = value.__validate_with_context(self, &context).await;
-        fields.finish(value, result, self.config.fail_fast)
+        let context = self.execution(Context::except(&fields));
+        let result = self.__run(value, context).await;
+        fields.finish(value, result, self.shared.config.fail_fast)
     }
 
     /// Validates fields for which the relative Namespace predicate returns true.
@@ -324,8 +353,8 @@ impl Validator {
         T: Validate + Selective,
         F: Fn(&Namespace) -> bool + Send + Sync,
     {
-        let context = Context::filter(&filter).fail_fast(self.config.fail_fast);
-        value.__validate_with_context(self, &context).await
+        let context = self.execution(Context::filter(&filter));
+        self.__run(value, context).await
     }
 
     /// Registers a custom rule under the supplied name.
@@ -333,13 +362,19 @@ impl Validator {
     where
         R: Rule + Send + Sync + 'static,
     {
-        self.config.registry.extension(name, rule)?;
+        Arc::make_mut(&mut self.shared)
+            .config
+            .registry
+            .extension(name, rule)?;
         Ok(self)
     }
 
     /// Registers an alias for a reusable rule expression.
     pub fn alias(mut self, name: impl Into<String>, expr: impl AsRef<str>) -> Result<Self, Error> {
-        self.config.registry.alias(name, expr)?;
+        Arc::make_mut(&mut self.shared)
+            .config
+            .registry
+            .alias(name, expr)?;
         Ok(self)
     }
 
@@ -349,7 +384,8 @@ impl Validator {
         value: &V,
         rules: impl AsRef<str> + Send,
     ) -> Result<(), Error> {
-        self.group(rules.as_ref())?
+        self.shared
+            .group(rules.as_ref())?
             .value(value, true, self.__context())
             .await
     }
@@ -359,12 +395,12 @@ impl Validator {
     /// Recursive initialization of this validator on the same thread returns
     /// [Error::InvalidSchema]. A failed attempt can be retried.
     pub fn prepare(&self) -> Result<(), Error> {
-        self.schema_tree().map(|_| ())
+        self.shared.schema_tree().map(|_| ())
     }
 
     /// Validates a JSON object against the configured schema.
     pub async fn check_map(&self, value: &serde_json::Value) -> Result<(), Error> {
-        let tree = self.schema_tree()?;
+        let tree = self.shared.schema_tree()?;
         self.validate_data(&tree, &Input::Map(value)).await
     }
 
@@ -377,7 +413,7 @@ impl Validator {
     where
         T: serde::Serialize + Sync + ?Sized,
     {
-        let tree = self.schema_tree()?;
+        let tree = self.shared.schema_tree()?;
         let data = tree.convert(value).map_err(|error| Error::InvalidData {
             reason: error.to_string(),
         })?;

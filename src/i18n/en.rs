@@ -149,6 +149,7 @@ pub(super) fn locale() -> Locale {
         .rule("hsla", "{field} must be an HSLA color")
         .rule("cmyk", "{field} must be a CMYK color")
         .rule("iscolor", "{field} must be a valid color")
+        .rule("unknown", "{field} is not allowed")
         .rule("type", "{field} has invalid type, expected {expected}")
         .rule("eq_field", "{field} must be equal to {compare}")
         .rule("ne_field", "{field} must not be equal to {compare}")

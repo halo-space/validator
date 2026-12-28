@@ -7,6 +7,7 @@ mod context;
 mod error;
 mod field;
 mod group;
+mod names;
 mod namespace;
 mod params;
 mod raw_params;
@@ -21,9 +22,10 @@ pub use access::{Access, FieldRef};
 pub use access::{Inspect, Item, ItemVisitor, Items, Projection, Resolve, Segment, Shape};
 #[doc(hidden)]
 pub use context::Context;
-pub(crate) use context::MAX_DEPTH;
+pub(crate) use context::{MAX_DEPTH, Request};
 pub use error::{Error, FieldError};
 pub use field::Field;
+pub use names::{Entry as NameEntry, Flatten, Key, Keys, Names};
 pub use namespace::Namespace;
 pub use params::{Param, Params};
 pub use signature::Signature;
@@ -51,6 +53,8 @@ pub trait Rule: Send + Sync {
     }
 
     /// Validates parameter semantics without deciding whether field data passes.
+    /// This stage may run once during compilation. [Field::context] always
+    /// returns `None` here. Read request data only inside [Rule::check].
     fn validate_params(&self, _field: &Field<'_>) -> Result<(), Error> {
         Ok(())
     }

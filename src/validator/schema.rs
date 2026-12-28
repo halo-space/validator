@@ -1,7 +1,7 @@
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, ThreadId};
 
-use super::Validator;
+use super::Shared;
 use crate::Error;
 use crate::schema::Tree;
 
@@ -32,7 +32,7 @@ impl Drop for Compilation<'_> {
     }
 }
 
-impl Validator {
+impl Shared {
     pub(super) fn schema_tree(&self) -> Result<Arc<Tree>, Error> {
         let schema = self.schema.as_ref().ok_or(Error::MissingSchema)?;
         let cache = &self.schema_cache;

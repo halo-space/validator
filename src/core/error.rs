@@ -7,6 +7,7 @@ use super::{Kind, Namespace, Params};
 #[derive(Clone, Eq, PartialEq)]
 /// Describes one field that failed validation.
 pub struct FieldError {
+    external: Option<Box<super::names::External>>,
     namespace: Namespace,
     field: String,
     kind: Kind,
@@ -17,6 +18,12 @@ pub struct FieldError {
 }
 
 impl FieldError {
+    pub(crate) fn project(&mut self, names: &super::Names) {
+        if let Some((_, path)) = self.namespace.as_str().split_once('.') {
+            self.external = names.project(path, &self.field);
+        }
+    }
+
     pub(crate) fn rebase(&mut self, parent: &str) {
         self.namespace.rebase(parent);
     }
@@ -30,6 +37,7 @@ impl FieldError {
         params: Params,
     ) -> Self {
         Self {
+            external: None,
             namespace,
             field,
             kind,
@@ -41,22 +49,24 @@ impl FieldError {
 
     /// Returns the runtime namespace, including nested collection positions.
     pub fn namespace(&self) -> &Namespace {
-        &self.namespace
+        self.external
+            .as_ref()
+            .map_or(&self.namespace, |e| &e.namespace)
     }
 
     /// Returns the namespace based on Rust struct field names.
     pub fn struct_namespace(&self) -> &Namespace {
-        self.namespace()
+        &self.namespace
     }
 
     /// Returns the runtime field name.
     pub fn field(&self) -> &str {
-        &self.field
+        self.external.as_ref().map_or(&self.field, |e| &e.field)
     }
 
     /// Returns the Rust struct field name.
     pub fn struct_field(&self) -> &str {
-        self.field()
+        &self.field
     }
 
     /// Returns the field's declared or runtime value kind.
@@ -107,7 +117,8 @@ impl fmt::Display for FieldError {
         write!(
             f,
             "field '{}' failed on '{}' rule",
-            self.namespace, self.rule
+            self.namespace(),
+            self.rule
         )
     }
 }

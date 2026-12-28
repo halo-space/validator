@@ -1,0 +1,7 @@
+error[E0080]: evaluation panicked: duplicate serialized field name in flattened object
+ --> tests/ui/names_flatten.rs:9:10
+  |
+9 | #[derive(Validate)]
+  |          ^^^^^^^^ evaluation of `_` failed here
+  |
+  = note: this error originates in the derive macro `Validate` (in Nightly builds, run with -Z macro-backtrace for more info)

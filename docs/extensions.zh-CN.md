@@ -46,6 +46,52 @@ Rule 和 Alias 共用同一个名称空间。`.rule(...)` 与 `.alias(...)` 只�
 
 运行时 Alias 的内容对 derive 宏不可见，因此 derive Alias 不能隐藏 `*_field` 等需要字段访问的规则，应直接在字段属性上写出该规则。Schema 编译执行树时已经拥有字段定义，所以 Schema Alias 可以包含跨字段规则。
 
+## 请求级上下文
+
+`with_context` 接收 `Arc<T>` 并返回共享缓存的新句柄，其中 `T: Send + Sync + 'static`。以下示例中的 `Tenant` 来自请求所属的业务会话。
+
+```rust
+use halo::validator::prelude::*;
+use std::sync::Arc;
+
+struct Tenant {
+    id: i64,
+}
+
+struct Owns;
+impl Rule for Owns {
+    async fn check(&self, field: &Field<'_>) -> Result<bool, Error> {
+        Ok(field
+            .context::<Tenant>()
+            .is_some_and(|tenant| field.value().int() == Some(i128::from(tenant.id))))
+    }
+}
+
+#[derive(Validate)]
+struct Invoice {
+    #[validate(owns)]
+    tenant_id: i64,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Error> {
+    let validator = Validator::new().rule("owns", Owns)?;
+    let plan = validator.compile::<i64>("owns")?;
+
+    let tenant = Arc::new(Tenant { id: 7 });
+    let request = validator.with_context(Arc::clone(&tenant));
+    request.validate(&Invoice { tenant_id: 7 }).await?;
+    assert!(request.value(&8_i64, "owns").await.unwrap_err().is_failed());
+    plan.with_context(tenant).check(&7).await?;
+    assert!(validator.context::<Tenant>().is_none());
+    Ok(())
+}
+```
+
+在自定义规则中调用 `field.context::<Tenant>()`，结构体级回调使用 `valid.context::<Tenant>()`。手写 `Validate` 可以从传入的 `validator` 读取相同的数据。没有绑定或类型不匹配时会得到 `None`。规则应明确处理这种情况。
+
+签名、参数预检和编译与请求无关。业务判断放在异步 `check` 中，`validate_params` 的上下文始终为 `None`。即使在绑定后的校验器上调用 `compile`，得到的计划也不包含请求数据。只需在执行前为计划绑定本次上下文。
+
 ## 自定义规则
 
 自定义规则实现 `Rule` trait，然后注册到 `Validator` 上。

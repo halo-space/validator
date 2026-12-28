@@ -67,14 +67,13 @@ containing `.` always means a nested path; Schema compilation rejects a scope
 that also declares a literal dotted field with the same name rather than
 choosing one meaning by precedence.
 
-Schema resources are strict. The top level accepts only `fields`, and each
-field definition accepts only `type`, `rules`, and `fields`. The only type names
+Schema resources are strict. The root requires `fields` and optionally accepts `deny_unknown_fields`.
+Field definitions accept `type`, `rules`, `fields`, `items`, `keys`, `values` and `deny_unknown_fields`. The only type names
 are `string`, `boolean`, `int`, `uint`, `float`, `array`, and `object`.
 Nested `fields` are valid only for `object` and `array` types.
 The presence of the key is structural even when it is empty: `fields: {}`
 infers `object` when `type` is omitted, is rejected for scalar types, and makes
-every item of an array an object. An array without `fields` has no item object
-constraint.
+every item of an array an object. An array without `fields` or `items` has no item type constraint.
 Unknown keys and unknown types return `Error::InvalidSchema`. Parameters that
 violate a Rule `Signature` return `Error::InvalidRuleExpression` when the
 Schema is compiled.
@@ -136,10 +135,35 @@ projected by a single or compound unique rule violates a child field type,
 unique skips that complete item key and the child reports its indexed `type`
 error; malformed input is not reclassified as invalid rule configuration.
 
+### Array items, dynamic maps and unknown fields
+
+Since `0.5.30`, `items` describes each array element. Use `keys` and `values` to validate a dynamic map. This example requires the default `format` feature.
+
+```yaml
+deny_unknown_fields: true
+fields:
+  emails:
+    type: array
+    rules: min=1
+    items: { type: string, rules: [required, email] }
+  attributes:
+    type: object
+    keys: { rules: [required, lowercase] }
+    values: { type: string, rules: required }
+```
+
+- Array rules run before the elements. An invalid second address has path `emails[1]`. Declaring `items` implies `type: array`.
+- Map keys are strings. Supply either or both declarations. The key runs before its value and both use the same JSON-escaped path, such as `attributes["a.b"]`. Either declaration implies `type: object`.
+- An item or map value can itself declare fields or another collection. Explicit `null` fails a declared entry type. For untyped entries, use `required` to reject `null`. Named fields continue to treat `null` as missing.
+- Choose one shape per node. Use `fields` for named objects or object arrays, `items` for individual array elements, or `keys` and/or `values` for dynamic maps. For projected uniqueness such as `unique(id)`, use an array with `fields`. Only named fields inside an object have siblings.
+- Input allows extra fields by default. Set `deny_unknown_fields: true` at the root or alongside `fields` to report an `unknown` field error after the declared fields. This option applies only to the current object or each object in that array. Misspelled configuration keys always fail schema parsing.
+- `prepare()` checks static parameters even for empty collections. Both input methods follow the same rule order and honor `fail_fast`.
+
+### Preparation and serialization
+
 Call `validator.prepare()?` during startup to validate and cache the bound
 schema. Parsing rejects declarations beyond 32 child scopes. A smaller
-`Config::depth` is checked when compiling the schema. Each object or array
-with declared `fields` counts as one scope. Parser limits also apply.
+`Config::depth` is checked when compiling the schema. Each `fields`, `items` or map declaration counts as one scope. Map keys and values share that depth. Parser limits also apply.
 
 If a rule's signature or parameter callback recursively prepares the same
 validator on the same thread, the inner call returns `Error::InvalidSchema`.
@@ -159,7 +183,7 @@ The Schema is resolved and compiled before user serialization, so
 `MissingSchema` or invalid Schema configuration cannot be hidden by a custom
 serializer failure.
 
-For a field declared as `type: array` without `fields`, `check_serde` can
+For a field declared as `type: array` without `fields` or `items`, `check_serde` can
 count elements without storing the entire array when rules only check
 presence or length. For example, `min=1` still visits every element, so a
 later invalid value fails the call. An empty `fields: {}` still requires

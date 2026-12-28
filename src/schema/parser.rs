@@ -126,3 +126,32 @@ pub(super) fn invalid(reason: impl Into<String>) -> Error {
         reason: reason.into(),
     }
 }
+
+pub(super) fn strict(
+    name: &str,
+    object: &serde_json::Map<String, JsonValue>,
+) -> Result<bool, Error> {
+    match object.get("deny_unknown_fields") {
+        None => Ok(false),
+        Some(JsonValue::Bool(enabled)) => Ok(*enabled),
+        Some(_) => Err(invalid(format!(
+            "'{name}' requires a boolean 'deny_unknown_fields'"
+        ))),
+    }
+}
+
+impl Depth {
+    pub(super) fn enter(&mut self, name: &str, level: usize) -> Result<(), Error> {
+        if level >= crate::core::MAX_DEPTH {
+            return Err(invalid(format!(
+                "schema exceeds depth limit {} at '{name}'",
+                crate::core::MAX_DEPTH
+            )));
+        }
+        if level + 1 > self.level {
+            self.level = level + 1;
+            name.clone_into(&mut self.path);
+        }
+        Ok(())
+    }
+}

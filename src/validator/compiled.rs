@@ -12,6 +12,7 @@ use super::Validator;
 pub struct Compiled<V> {
     group: Arc<Cached<Arc<str>, Group>>,
     fail_fast: bool,
+    request: Option<crate::core::Request>,
     input: PhantomData<fn(&V)>,
 }
 
@@ -20,6 +21,7 @@ impl<V> Clone for Compiled<V> {
         Self {
             group: Arc::clone(&self.group),
             fail_fast: self.fail_fast,
+            request: self.request.clone(),
             input: PhantomData,
         }
     }
@@ -36,6 +38,8 @@ impl<V> fmt::Debug for Compiled<V> {
 impl Validator {
     /// Parses, binds and preflights a single-value expression without running rules.
     /// Values with a dynamic kind also undergo preflight for each concrete input.
+    /// Compilation never captures request data. Use [Compiled::with_context]
+    /// on the returned plan when executing request-dependent rules.
     ///
     /// ```
     /// use halo::validator::prelude::*;
@@ -47,13 +51,28 @@ impl Validator {
     /// # }
     /// ```
     pub fn compile<V: Value>(&self, rules: impl AsRef<str>) -> Result<Compiled<V>, Error> {
-        let group = self.group(rules.as_ref())?;
+        let group = self.shared.group(rules.as_ref())?;
         group.prepare::<V>()?;
         Ok(Compiled {
             group,
-            fail_fast: self.config.fail_fast,
+            fail_fast: self.shared.config.fail_fast,
+            request: None,
             input: PhantomData,
         })
+    }
+}
+
+impl<V> Compiled<V> {
+    /// Shares the compiled rules with a handle bound to this request.
+    /// The original plan stays unchanged. Cloning a bound handle keeps
+    /// its context alive until the last such handle is dropped.
+    pub fn with_context<T: Send + Sync + 'static>(&self, context: Arc<T>) -> Self {
+        Self {
+            group: Arc::clone(&self.group),
+            fail_fast: self.fail_fast,
+            request: Some(context),
+            input: PhantomData,
+        }
     }
 }
 
@@ -64,7 +83,7 @@ impl<V: Value> Compiled<V> {
             .value(
                 value,
                 V::declared_kind().is_none(),
-                Context::new().fail_fast(self.fail_fast),
+                Context::new().bind(self.fail_fast, self.request.as_ref()),
             )
             .await
     }

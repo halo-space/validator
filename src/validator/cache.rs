@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::Error;
 use crate::core::{Cached, Group, Local, Spec, parse_expression};
 
-use super::Validator;
+use super::Shared;
 
 #[derive(Clone, Eq)]
 pub(super) struct SpecKey {
@@ -29,7 +29,7 @@ thread_local! {
     static SPECS: Local<SpecKey, Group> = const { Local::new() };
 }
 
-impl Validator {
+impl Shared {
     fn bind(&self, expression: &Arc<str>) -> Result<Group, Error> {
         if let Some(exprs) = self.expression_cache.get(expression.as_ref()) {
             self.metrics.hit_expression();

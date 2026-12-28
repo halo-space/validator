@@ -14,8 +14,31 @@ pub struct Plan {
 
 impl Validator {
     #[doc(hidden)]
-    pub fn __context(&self) -> Context<'static> {
-        Context::new().fail_fast(self.config.fail_fast)
+    pub async fn __run<T: Selective>(
+        &self,
+        value: &T,
+        mut context: Context<'_>,
+    ) -> Result<(), Error> {
+        let names = T::__names();
+        context.names = Some(names);
+        let mut result = value.__validate_with_context(self, &context).await;
+        if let Err(Error::Failed(errors)) = &mut result {
+            for error in errors {
+                error.project(names);
+            }
+        }
+        result
+    }
+
+    #[doc(hidden)]
+    pub fn __check_keys<T: Selective>(&self, value: &T) -> Result<(), Error> {
+        const { T::__NAMES.check() }
+        value.__keys(&mut crate::core::Keys::new(T::__NAMES.entries))
+    }
+
+    #[doc(hidden)]
+    pub fn __context(&self) -> Context<'_> {
+        self.execution(Context::new())
     }
 
     #[doc(hidden)]
@@ -31,7 +54,7 @@ impl Validator {
         V: Value,
         A: Access,
     {
-        let group = self.compile_spec(spec, false)?;
+        let group = self.shared.compile_spec(spec, false)?;
         group.validate_spec(target, value, context, access)?;
         Ok(Plan { group })
     }
@@ -48,7 +71,7 @@ impl Validator {
         V: Value,
         A: Access,
     {
-        let group = self.compile_spec(spec, false)?;
+        let group = self.shared.compile_spec(spec, false)?;
         group.validate_type_spec::<V, A>(target, context, access)?;
         Ok(Plan { group })
     }
@@ -106,7 +129,7 @@ impl Validator {
         A: Access,
         I: Items + Value,
     {
-        let group = self.compile_spec(spec, true)?;
+        let group = self.shared.compile_spec(spec, true)?;
         group.validate_spec_with_items(target, items, context, access, items)?;
         Ok(Plan { group })
     }
@@ -169,7 +192,7 @@ impl Validator {
         context: &Context<'_>,
     ) -> impl std::future::Future<Output = Result<(), Error>> + Send {
         async move {
-            let child = context.child(target.field_name(), self.config.depth)?;
+            let child = context.child(target.field_name(), self.shared.config.depth)?;
             match value.__validate_with_context(self, &child).await {
                 Ok(()) => {}
                 Err(nested) if nested.is_failed() => push_nested_errors(errors, target, nested),
@@ -196,12 +219,14 @@ impl Validator {
 
     #[doc(hidden)]
     pub fn __valid<'a>(
-        &self,
+        &'a self,
         type_name: &'a str,
         errors: &'a mut Vec<FieldError>,
         kind: &'a (dyn Fn(&str) -> Option<Kind> + Sync),
     ) -> valid::Valid<'a> {
-        valid::Valid::new(type_name, errors, kind)
+        let mut valid = valid::Valid::new(type_name, errors, kind);
+        valid.request = self.request.as_ref();
+        valid
     }
 
     #[doc(hidden)]

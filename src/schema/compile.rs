@@ -9,7 +9,7 @@ use crate::{Error, FieldError, Params};
 
 use super::path::parse_path;
 use super::validate::{preflight_fields, type_error, validate_fields};
-use super::{FieldDef, Fields, Type, invalid};
+use super::{Entries, FieldDef, Fields, Type, invalid};
 
 // Only the serializer can produce a projected input. Never interpret a
 // caller's check_map array as internal count data.
@@ -25,11 +25,12 @@ pub(crate) struct Tree {
 impl Tree {
     pub(super) fn compile(
         fields: &BTreeMap<String, FieldDef>,
+        strict: bool,
         registry: &Registry,
     ) -> Result<Self, Error> {
         super::path::ensure_distinct(fields)?;
         let tree = Self {
-            root: Scope::compile(fields, registry)?,
+            root: Scope::compile(fields, strict, registry)?,
         };
         preflight_fields(&Context::new(), "", &tree.root)?;
         Ok(tree)
@@ -61,6 +62,7 @@ impl Tree {
 }
 
 pub(super) struct Scope {
+    pub(super) strict: bool,
     // Compiled from a BTreeMap in name order. Resuming a parent after
     // visiting a child needs a constant-time offset into its fields.
     pub(super) fields: Vec<(String, Node)>,
@@ -78,8 +80,12 @@ struct Dependencies<'a> {
 }
 
 impl Scope {
-    fn compile(fields: &BTreeMap<String, FieldDef>, registry: &Registry) -> Result<Self, Error> {
-        let mut root = Self::compile_with_paths(fields, registry, BTreeMap::new())?;
+    fn compile(
+        fields: &BTreeMap<String, FieldDef>,
+        strict: bool,
+        registry: &Registry,
+    ) -> Result<Self, Error> {
+        let mut root = Self::compile_with_paths(fields, strict, registry, BTreeMap::new())?;
         root.bind_counts();
         Ok(root)
     }
@@ -103,6 +109,7 @@ impl Scope {
 
     fn compile_with_paths(
         fields: &BTreeMap<String, FieldDef>,
+        strict: bool,
         registry: &Registry,
         items: BTreeMap<String, Path>,
     ) -> Result<Self, Error> {
@@ -132,6 +139,7 @@ impl Scope {
             }
         }
         Ok(Self {
+            strict,
             fields: nodes,
             paths: dependencies.paths.into_iter().collect(),
             items,
@@ -185,6 +193,7 @@ pub(super) struct Node {
     pub(super) dynamic_targets: bool,
     pub(super) projection: Projection,
     pub(super) children: Fields<Scope>,
+    pub(super) entries: Option<Box<Entries<Node>>>,
 }
 
 impl Node {
@@ -201,7 +210,7 @@ impl Node {
         };
         let mut item_paths = BTreeMap::new();
         let mut dynamic_targets = false;
-        let mut project_items = field.ty == Some(Type::Array);
+        let mut project_items = field.ty == Some(Type::Array) && field.entries.is_none();
         let group = Group::compile_with_fields(
             &field.exprs,
             registry,
@@ -229,11 +238,38 @@ impl Node {
         )?;
         let children = match &field.fields {
             Fields::Absent => Fields::Absent,
-            Fields::Declared(fields) => {
-                Fields::Declared(Scope::compile_with_paths(fields, registry, item_paths)?)
-            }
+            Fields::Declared(fields) => Fields::Declared(Scope::compile_with_paths(
+                fields,
+                field.strict,
+                registry,
+                item_paths,
+            )?),
         };
 
+        let entries = field
+            .entries
+            .as_deref()
+            .map(|entries| {
+                // An entry rule has no named siblings. A nested fields declaration
+                // creates its own scope exactly as it does for a named object.
+                let bind = |def: &FieldDef| {
+                    Self::compile(
+                        def,
+                        &BTreeMap::new(),
+                        registry,
+                        &mut Dependencies::default(),
+                    )
+                };
+                let compiled = match entries {
+                    Entries::Array(item) => Entries::Array(bind(item)?),
+                    Entries::Map { keys, values } => Entries::Map {
+                        keys: keys.as_ref().map(bind).transpose()?,
+                        values: values.as_ref().map(bind).transpose()?,
+                    },
+                };
+                Ok::<_, Error>(Box::new(compiled))
+            })
+            .transpose()?;
         let projection = if project_items && item_fields.is_none() {
             Projection::Count
         } else if project_items
@@ -249,6 +285,7 @@ impl Node {
             group,
             dynamic_targets,
             children,
+            entries,
         })
     }
 }

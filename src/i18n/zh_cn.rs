@@ -125,6 +125,7 @@ pub(super) fn locale() -> Locale {
         .rule("hsla", "{field}必须是HSLA颜色")
         .rule("cmyk", "{field}必须是CMYK颜色")
         .rule("iscolor", "{field}必须是有效颜色")
+        .rule("unknown", "不允许出现字段{field}")
         .rule("type", "{field}类型不正确，期望{expected}")
         .rule("eq_field", "{field}必须等于{compare}")
         .rule("ne_field", "{field}不能等于{compare}")
