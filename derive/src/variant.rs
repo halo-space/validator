@@ -151,7 +151,11 @@ pub(super) fn build(
         let wrapper = if untagged {
             None
         } else if tag.is_some() {
-            content.as_deref()
+            // Adjacent unit variants only emit the tag. Empty named and
+            // tuple payloads still emit the content key with {} or [].
+            content
+                .as_deref()
+                .filter(|_| !matches!(variant.fields, Fields::Unit))
         } else {
             Some(wire.as_str())
         };

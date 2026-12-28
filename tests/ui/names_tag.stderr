@@ -1,0 +1,11 @@
+error: duplicate serialized field name "kind"
+ --> tests/ui/names_tag.rs:7:5
+  |
+7 |     code: String,
+  |     ^^^^
+
+error: first mapped here
+ --> tests/ui/names_tag.rs:4:15
+  |
+4 | #[serde(tag = "kind")]
+  |               ^^^^^^

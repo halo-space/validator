@@ -13,6 +13,7 @@ async fn public_collection_contracts_compile() {
     tests.compile_fail("tests/ui/field_param_unknown.rs");
     tests.compile_fail("tests/ui/field_duplicate.rs");
     tests.compile_fail("tests/ui/names_duplicate.rs");
+    tests.compile_fail("tests/ui/names_tag.rs");
     tests.compile_fail("tests/ui/names_flatten.rs");
     tests.compile_fail("tests/ui/names_invalid.rs");
     tests.compile_fail("tests/ui/variant_duplicate.rs");

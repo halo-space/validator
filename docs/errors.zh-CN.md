@@ -64,9 +64,13 @@ for field in error.fields().unwrap_or_default() {
 - `partial`、`except`、`filter`、跨字段引用、`valid.field(...)` 和错误参数仍使用 Rust 名。返回给客户端的路径可从 `FieldError` 读取。自定义规则中的 `Field` 也能分别读取两套名称。
 - `skip` 和 `skip_serializing` 跳过名称登记，字段上的校验仍会执行。此类字段和展开容器本身的错误保留 Rust 路径。
 
+自定义规则和最终错误都能读到完整的 Rust 路径，例如 `Order.places[1].line`。使用 `dive(keys(nested), values(nested))` 时，键和值分别使用自身的 Serde 名称。如果父级回调手动上报一条穿过该 Map 的路径，选择器本身无法区分键和值，后续字段保留 Rust 名称。
+
 ### 展开字段和重名
 
 对展开的结构体同时使用 `#[serde(flatten)]` 和 `#[validate(nested)]`。同一层的序列化名称必须唯一，直接重名会标出两个字段，已声明的嵌套结构体展开后重名会触发编译错误。`Option` 或 `skip_serializing_if` 的字段依然保留静态名称。
+
+展开带 `#[serde(tag = "kind")]` 的结构体时，标签键也参与判重。枚举同时声明 `tag` 和 `content` 时，单元变体只占用标签键，`Empty {}` 和 `Tuple()` 还会占用内容键。如果这些键与父字段冲突，校验返回 `Error::InvalidData`。
 
 展开的 `BTreeMap` 和 `HashMap` 会用键的 `Display` 文本检查冲突。进入结构体后先检查这些键，即使只选择其中部分字段。重复键返回 `Error::InvalidData`。该检查需要遍历展开的 Map，普通 Map 仍可按选择器查找。
 

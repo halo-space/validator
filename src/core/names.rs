@@ -131,10 +131,19 @@ impl Names {
 
     // Keep the prefix borrowed until a mapped scope is actually reached.
     // The input contains only Rust names and already escaped map keys.
-    pub(crate) fn project(&self, path: &str, field: &str) -> Option<Box<External>> {
+    pub(crate) fn project(
+        &self,
+        path: &str,
+        field: &str,
+        scopes: &[&'static Names],
+    ) -> Option<Box<External>> {
         if !self.mapped && !path.contains('.') {
             return None;
         }
+        // For callbacks that report a longer path than the current scope,
+        // only the remaining suffix needs static child metadata.
+        let mut actual = scopes.iter().copied();
+        let mut child = |entry: &Entry| actual.next().or_else(|| entry.child.map(|next| next()));
         let mut scope = Some(self);
         let mut cursor = 0;
         let mut output: Option<String> = None;
@@ -155,7 +164,7 @@ impl Names {
                     let Key::Slot(index) = slot.key else {
                         return None;
                     };
-                    scope = slot.child.map(|next| next());
+                    scope = child(slot);
                     let output = output.as_mut()?;
                     if path.len() - offset == field.len() {
                         start = if index.is_none() {
@@ -193,7 +202,9 @@ impl Names {
             if matches!(key, Some(Key::Skip)) {
                 return None;
             }
-            scope = entry.and_then(|e| e.child).map(|next| next());
+            if !matches!(key, Some(Key::Variant(_))) {
+                scope = entry.and_then(&mut child);
+            }
             let Some(output) = &mut output else { continue };
             let local = path.len() - offset == field.len();
             if local {

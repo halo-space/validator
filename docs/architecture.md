@@ -40,7 +40,7 @@ validation engine.
 
 ## Field name mapping
 
-Derive computes serialization names at compile time and stores metadata sorted by Rust name. Function pointers link nested types without expanding recursive collections. Selection and rule access use Rust paths. The root projects errors after nested paths have been rebased, including early failures and struct callbacks. Custom rules resolve names on demand.
+Derive computes serialization names at compile time and stores metadata sorted by Rust name. Function pointers link nested types without expanding recursive collections. Selection and rule access use Rust paths. Each nested scope carries the metadata of the type being checked. Custom rules, callbacks and field errors resolve names from this shared traversal while it still distinguishes a map key from its value. The resolver uses static child metadata for callback paths extending beyond the active scope.
 
 Derive diagnoses duplicate local names. Const evaluation checks static names across flattened records. Flattened maps use a temporary set of keys that is dropped before rule execution.
 

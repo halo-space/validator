@@ -18,7 +18,7 @@ serde_json = "1"
 也可以固定精确版本：
 
 ```toml
-halo = { package = "halo-validator", version = "=0.5.33" }
+halo = { package = "halo-validator", version = "=0.5.34" }
 ```
 
 要求 Rust edition 2024，最低 rustc 版本为 1.97。
@@ -74,6 +74,12 @@ struct Settings {
 对于 `Option<serde_json::Value>`，`Some(serde_json::Value::Null)` 和 `None` 都不满足 `required`，也都会命中 `required_if(status = "null")` 中对 `status` 的空值判断。`Some(false)` 仍满足 `required`。
 
 `omitempty` 仍然会把 `false` 当作空值并跳过后续规则，这适合可选布尔字段。
+
+### 升级到 0.5.34
+
+- 展开结构体时，Serde 标签键参与判重。相邻标签枚举的空具名和空元组变体也会写出内容键，重名会返回 `Error::InvalidData`。
+- 自定义规则的 `struct_namespace()` 包含根类型、父字段和下标。Map 两侧都使用 `nested` 时，各自按本侧的 Serde 名称返回错误。
+- 如果客户端按 Schema 错误路径定位表单字段，请区分字面键 `["a.b"]` 和嵌套路径 `a.b`。空键下的字段使用 `[""].name`。字段选择器、数据键和校验调用方式保持原样。
 
 ### 升级到 0.5.33
 

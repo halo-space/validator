@@ -1,34 +1,34 @@
-use crate::{Error, FieldError, Kind, Namespace, Params};
+use crate::core::Context;
+use crate::target::FieldTarget;
+use crate::{Error, FieldError, Kind, Params};
 
 /// Collects field errors from a struct-level validation function.
 pub struct Valid<'a> {
-    type_name: &'a str,
+    scope: &'a Context<'a>,
     errors: &'a mut Vec<FieldError>,
     kind: &'a (dyn Fn(&str) -> Option<Kind> + Sync),
     invalid: Option<Error>,
-    pub(crate) request: Option<&'a crate::core::Request>,
 }
 
 impl<'a> Valid<'a> {
     #[doc(hidden)]
     pub fn new(
-        type_name: &'a str,
+        scope: &'a Context<'a>,
         errors: &'a mut Vec<FieldError>,
         kind: &'a (dyn Fn(&str) -> Option<Kind> + Sync),
     ) -> Self {
         Self {
-            type_name,
+            scope,
             errors,
             kind,
             invalid: None,
-            request: None,
         }
     }
 
     /// Borrows the request data during a struct-level check.
     /// An absent context or a different type returns `None`.
     pub fn context<T: 'static>(&self) -> Option<&T> {
-        self.request?.downcast_ref()
+        self.scope.request?.downcast_ref()
     }
 
     /// Starts building an error for a relative field path.
@@ -94,9 +94,9 @@ impl ErrorBuilder<'_, '_> {
             return;
         };
 
-        let namespace = crate::target::namespace_for(self.valid.type_name, &self.field);
+        let paths = self.valid.scope.paths(FieldTarget::new(&self.field));
         self.valid.errors.push(FieldError::new(
-            Namespace::new(namespace),
+            paths,
             self.field,
             kind,
             self.rule,

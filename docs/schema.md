@@ -226,6 +226,8 @@ rejects ambiguous error paths even without a cross-field rule. For example,
 a literal `a.b` cannot coexist with child `b` under object `a`. Object arrays
 reserve indexed paths such as `rows[0].name`.
 
+Since 0.5.34, both input methods quote declared names that are empty, contain a dot, or contain the sequence `["` in error paths. A child under an empty key appears as `[""].name`. A literal `a.b` appears as `["a.b"]`, distinct from a child at `a.b`. A literal `[0]` below `data` still appears as `data.[0]`. Use the original keys in the schema and input. For declared fields, `field()` still returns the original name.
+
 ```rust
 use serde::Serialize;
 use halo::validator::prelude::*;

@@ -11,7 +11,7 @@ use crate::Error;
 pub(super) fn ensure_distinct(fields: &BTreeMap<String, FieldDef>) -> Result<(), Error> {
     let mut paths = BTreeSet::new();
     let mut collections = BTreeMap::new();
-    collect(fields, "", &mut paths, &mut collections)?;
+    collect(fields, None, &mut paths, &mut collections)?;
     for path in &paths {
         for (index, _) in path.match_indices('[') {
             let Some(ty) = collections.get(&path[..index]) else {
@@ -40,12 +40,17 @@ pub(super) fn ensure_distinct(fields: &BTreeMap<String, FieldDef>) -> Result<(),
 
 fn collect(
     fields: &BTreeMap<String, FieldDef>,
-    parent: &str,
+    parent: Option<&str>,
     paths: &mut BTreeSet<String>,
     collections: &mut BTreeMap<String, Type>,
 ) -> Result<(), Error> {
     for (name, field) in fields {
-        let path = namespace(parent, name);
+        // Keep rejecting ambiguous DSL declarations even when their output
+        // names can be escaped. An empty key is distinct from the root.
+        let path = match parent {
+            Some(parent) => format!("{parent}.{name}"),
+            None => name.clone(),
+        };
         if !paths.insert(path.clone()) {
             return Err(invalid(format!(
                 "path '{path}' conflicts with a literal field of the same name"
@@ -59,7 +64,7 @@ fn collect(
                 collections.insert(path, Type::Array);
                 ensure_distinct(children)?;
             } else {
-                collect(children, &path, paths, collections)?;
+                collect(children, Some(&path), paths, collections)?;
             }
         }
     }
@@ -83,12 +88,27 @@ fn validate_entries(entries: &Entries<FieldDef>) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn namespace(parent: &str, field: &str) -> String {
-    if parent.is_empty() {
-        field.to_owned()
+// Declared fields may be empty or look like paths. Keep the raw name for
+// data access and Field::field(), and escape it only when rendering a path.
+// A literal numeric bracket name such as "[0]" keeps its separating dot.
+pub(super) fn append(path: &mut String, name: &str) {
+    if name.is_empty() || name.contains('.') || name.contains("[\"") {
+        path.push('[');
+        path.push_str(&serde_json::to_string(name).expect("string key"));
+        path.push(']');
     } else {
-        format!("{parent}.{field}")
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path.push_str(name);
     }
+}
+
+pub(crate) fn namespace(parent: &str, field: &str) -> String {
+    let mut path = String::with_capacity(parent.len() + field.len() + 1);
+    path.push_str(parent);
+    append(&mut path, field);
+    path
 }
 
 pub(super) fn resolve<'a>(

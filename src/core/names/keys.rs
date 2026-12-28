@@ -32,16 +32,20 @@ impl Keys {
             return Ok(false);
         }
         if let Some(tag) = tag {
-            self.insert((*tag).to_owned())?;
+            self.tag(tag)?;
         }
         if let Some(wrapper) = wrapper {
-            if tag.is_none() || !fields.entries.is_empty() {
-                self.insert((*wrapper).to_owned())?;
-            }
+            self.insert((*wrapper).to_owned())?;
             return Ok(false);
         }
         self.extend(fields.entries)?;
         Ok(true)
+    }
+
+    // A tagged struct contributes this key even when it has no fields.
+    // Reserve it in whichever object the struct is flattened into.
+    pub fn tag(&mut self, name: &'static str) -> Result<(), Error> {
+        self.insert(name.to_owned())
     }
 
     pub fn record<T: Selective>(&mut self, value: &T) -> Result<(), Error> {
@@ -116,7 +120,7 @@ impl Names {
         } = self.variant(name);
         let mut keys = Keys::new(fields.entries);
         if let (Some(tag), None) = (tag, wrapper) {
-            keys.insert((*tag).to_owned())?;
+            keys.tag(tag)?;
         }
         Ok(keys)
     }

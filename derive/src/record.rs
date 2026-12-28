@@ -128,7 +128,7 @@ pub(super) fn build(
             kinds.push(quote!(#name => ::core::option::Option::Some(#kind),));
         }
         values.insert(name.clone(), value.clone());
-        let target = quote!(#path::__private::FieldTarget::new(#ty, #name));
+        let target = quote!(#path::__private::FieldTarget::new(#name));
         let mut spec_index = 0;
         let generated = build_checks(
             rules,
@@ -193,7 +193,7 @@ pub(super) fn build(
         #(
             if context.active() {
                 let error_start = errors.len();
-                let mut valid = validator.__valid(#ty, &mut errors, &field_kind);
+                let mut valid = validator.__valid(context, &mut errors, &field_kind);
                 let (): () = #callbacks(self, &mut valid).await;
                 valid.finish()?;
                 validator.__retain_selected_struct_errors(&mut errors, error_start, context)?;

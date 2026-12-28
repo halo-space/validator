@@ -1,5 +1,6 @@
 #![allow(missing_docs)]
 
+use crate::target::FieldTarget;
 use std::time::SystemTime;
 
 use super::{Error, FieldError, Fields, Namespace, Selection};
@@ -179,6 +180,47 @@ impl Context<'_> {
     pub(crate) fn mapped(&self) -> bool {
         self.names
             .is_some_and(|names| names.mapped || self.trail.is_some())
+    }
+
+    // Resolve both names while the typed traversal is still available.
+    // A map key and value can share every segment of their Rust path.
+    pub(crate) fn paths(&self, target: FieldTarget<'_>) -> super::field::Paths {
+        let Some(names) = self.names else {
+            return target.namespace().into();
+        };
+        let field = target.field_name();
+        if self.trail.is_none() {
+            return super::field::Paths {
+                rust: Namespace::new(format!("{}.{field}", names.ty)),
+                external: names.project(field, field, &[]),
+            };
+        }
+        self.nested_paths(names, field)
+    }
+
+    fn nested_paths(&self, names: &'static super::Names, field: &str) -> super::field::Paths {
+        // Only nested values consume a slot. Enum variants select a scope
+        // within the current type without incrementing the depth.
+        let mut scopes = [names; MAX_DEPTH];
+        let mut root = self;
+        let mut capacity = field.len() + 1;
+        while let Some((parent, segment)) = root.trail {
+            capacity += segment.len() + 1;
+            if parent.depth != root.depth {
+                scopes[usize::from(parent.depth)] = root.names.expect("nested type metadata");
+            }
+            root = parent;
+        }
+        let root = root.names.expect("root type metadata");
+        let mut rust = String::with_capacity(root.ty.len() + capacity);
+        rust.push_str(root.ty);
+        self.append_path(field, &mut rust);
+        let path = &rust[root.ty.len() + 1..];
+        let external = root.project(path, field, &scopes[..usize::from(self.depth)]);
+        super::field::Paths {
+            rust: Namespace::new(rust),
+            external,
+        }
     }
 
     pub(crate) fn path(&self, field: &str) -> String {

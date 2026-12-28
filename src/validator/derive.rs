@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::core::{Access, Cached, Context, Flow, Group, Items, Spec};
-use crate::target::{FieldTarget, push_nested_errors};
+use crate::target::FieldTarget;
 use crate::traits::{Selective, Validate};
 use crate::{Error, FieldError, Kind, Params, Value, field_error, valid};
 
@@ -19,15 +19,8 @@ impl Validator {
         value: &T,
         mut context: Context<'_>,
     ) -> Result<(), Error> {
-        let names = T::__names();
-        context.names = Some(names);
-        let mut result = value.__validate_with_context(self, &context).await;
-        if let Err(Error::Failed(errors)) = &mut result {
-            for error in errors {
-                error.project(names);
-            }
-        }
-        result
+        context.names = Some(T::__names());
+        value.__validate_with_context(self, &context).await
     }
 
     #[doc(hidden)]
@@ -193,10 +186,17 @@ impl Validator {
         context: &Context<'_>,
     ) -> impl std::future::Future<Output = Result<(), Error>> + Send {
         async move {
-            let child = context.child(target.field_name(), self.shared.config.depth)?;
+            let mut child = context.child(target.field_name(), self.shared.config.depth)?;
+            child.names = Some(T::__names());
             match value.__validate_with_context(self, &child).await {
                 Ok(()) => {}
-                Err(nested) if nested.is_failed() => push_nested_errors(errors, target, nested),
+                Err(Error::Failed(mut fields)) => {
+                    if errors.is_empty() {
+                        *errors = fields;
+                    } else {
+                        errors.append(&mut fields);
+                    }
+                }
                 Err(error) => return Err(error),
             }
             context.proceed(errors)
@@ -221,13 +221,11 @@ impl Validator {
     #[doc(hidden)]
     pub fn __valid<'a>(
         &'a self,
-        type_name: &'a str,
+        context: &'a Context<'a>,
         errors: &'a mut Vec<FieldError>,
         kind: &'a (dyn Fn(&str) -> Option<Kind> + Sync),
     ) -> valid::Valid<'a> {
-        let mut valid = valid::Valid::new(type_name, errors, kind);
-        valid.request = self.request.as_ref();
-        valid
+        valid::Valid::new(context, errors, kind)
     }
 
     #[doc(hidden)]

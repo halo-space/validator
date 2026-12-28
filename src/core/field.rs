@@ -2,7 +2,6 @@ use std::time::SystemTime;
 
 use super::group::FieldMeta;
 use super::{Access, Context, Items, Namespace, Params, Request, Value};
-use crate::target::namespace_for;
 
 enum Source<'a> {
     Given {
@@ -15,28 +14,22 @@ enum Source<'a> {
 }
 
 pub(crate) struct Paths {
-    rust: Namespace,
-    external: Option<Box<super::names::External>>,
+    pub(super) rust: Namespace,
+    pub(super) external: Option<Box<super::names::External>>,
+}
+
+impl From<Namespace> for Paths {
+    fn from(rust: Namespace) -> Self {
+        Self {
+            rust,
+            external: None,
+        }
+    }
 }
 
 impl FieldMeta<'_> {
     fn paths(&self, context: &Context<'_>) -> &Paths {
-        self.namespace.get_or_init(|| {
-            let field = self.target.field_name;
-            if let Some(names) = context.names {
-                let path = context.path(field);
-                if let Some(external) = names.project(&path, field) {
-                    return Paths {
-                        rust: Namespace::new(namespace_for(names.ty, &path)),
-                        external: Some(external),
-                    };
-                }
-            }
-            Paths {
-                rust: self.target.namespace(context),
-                external: None,
-            }
-        })
+        self.namespace.get_or_init(|| context.paths(self.target))
     }
 }
 

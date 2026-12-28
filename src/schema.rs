@@ -25,6 +25,7 @@ use self::entries::Entries;
 use self::parser::{
     expressions as parse_expressions, fields as parse_fields, invalid, reject_unknown_keys,
 };
+pub(crate) use self::path::namespace;
 
 pub(crate) const UNKNOWN: &str = "unknown";
 pub(crate) const TYPE_FAILURE: &str = "type";

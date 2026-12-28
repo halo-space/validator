@@ -139,6 +139,8 @@ Schema 字段名跟随序列化后的数据结构，包括 `serde(rename)`、`se
 
 即使没有跨字段规则，编译时也会检查错误路径冲突。字面字段 `a.b` 不能和对象 `a` 下的子字段 `b` 共存。对象数组会保留 `rows[0].name` 这类带下标的路径。
 
+从 0.5.34 起，`check_map` 和 `check_serde` 在错误路径中对空名称、含点号或含 `["` 的声明字段名使用 JSON 引号。空键下的子字段显示为 `[""].name`，字面键 `a.b` 显示为 `["a.b"]`，与嵌套路径 `a.b` 区分。对象 `data` 下的字面键 `[0]` 仍显示为 `data.[0]`。Schema 和输入继续使用原始键名，声明字段的 `field()` 也保留原名。
+
 ```rust
 use serde::Serialize;
 use halo::validator::prelude::*;

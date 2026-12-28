@@ -344,7 +344,7 @@ impl<'a> Selector<'a> {
         let batch = &tail[..tail.partition_point(|(path, _)| path.starts_with(prefix))];
         if batch.len() < 2 {
             return entries.any(|(key, value)| {
-                let target = buffer.key(FieldTarget::new("", ""), key);
+                let target = buffer.key(FieldTarget::new(""), key);
                 self.path
                     .strip_prefix(target.field_name())
                     .is_some_and(|path| visit(key, value, Self { path, ..self }))
@@ -355,7 +355,7 @@ impl<'a> Selector<'a> {
         // nested map receives only selectors sharing this exact key prefix.
         let mut pending = batch;
         for (key, value) in entries {
-            let target = buffer.key(FieldTarget::new("", ""), key);
+            let target = buffer.key(FieldTarget::new(""), key);
             let label = target.field_name();
             let start = pending.partition_point(|(path, _)| &path[offset..] < label);
             let tail = &pending[start..];

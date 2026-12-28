@@ -113,14 +113,19 @@ fn inner(ty: &Type) -> &Type {
     ty
 }
 
-// Only descend into types already used by generated validation. A function
-// pointer breaks the metadata cycle for recursive collections such as Vec<Self>.
+// Static fallback for callback paths beyond the active traversal. A
+// function pointer breaks the metadata cycle for recursive collections.
 fn child<'a>(rules: &[RuleAttr], ty: &'a Type) -> Option<&'a Type> {
     rules.iter().find_map(|rule| match rule {
         RuleAttr::Nested => Some(inner(ty)),
         RuleAttr::Dive(DiveAttr::Values(rules)) => child(rules, collection_item(ty)?),
         RuleAttr::Dive(DiveAttr::Map { keys, values }) => {
-            child(values, map_value(ty)?).or_else(|| child(keys, map_key(ty)?))
+            // A parent callback cannot specify which side of a map it
+            // means. Never apply the value's renames to the key or vice versa.
+            match (child(keys, map_key(ty)?), child(values, map_value(ty)?)) {
+                (Some(_), Some(_)) => None,
+                (key, value) => key.or(value),
+            }
         }
         _ => None,
     })
@@ -145,9 +150,16 @@ impl<'a> Names<'a> {
         default: Option<&LitStr>,
         tag: Option<&LitStr>,
     ) -> syn::Result<Self> {
-        let case = Options::parse(attrs, "rename_all")?
-            .rename
-            .or_else(|| default.cloned());
+        let options = Options::parse(attrs, "rename_all")?;
+        let case = options.rename.or_else(|| default.cloned());
+        // An enum's tag is registered by Keys::variant or Names::payload.
+        // A tagged struct must supply its own tag to a flattening parent.
+        let mut seen = BTreeMap::new();
+        let mut keys = Vec::new();
+        if let Some(name) = options.tag {
+            seen.insert(name.value(), name.span());
+            keys.push(quote!(keys.tag(#name)?;));
+        }
         if let Some(style) = &case {
             rename("", style)?;
         }
@@ -156,9 +168,9 @@ impl<'a> Names<'a> {
             mapped: case.is_some(),
             case,
             tag: tag.map(LitStr::value),
-            seen: BTreeMap::new(),
+            seen,
             entries: BTreeMap::new(),
-            keys: Vec::new(),
+            keys,
             flat: false,
             position: Some(0),
         })

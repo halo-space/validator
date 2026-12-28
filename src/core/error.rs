@@ -18,27 +18,18 @@ pub struct FieldError {
 }
 
 impl FieldError {
-    pub(crate) fn project(&mut self, names: &super::Names) {
-        if let Some((_, path)) = self.namespace.as_str().split_once('.') {
-            self.external = names.project(path, &self.field);
-        }
-    }
-
-    pub(crate) fn rebase(&mut self, parent: &str) {
-        self.namespace.rebase(parent);
-    }
-
     pub(crate) fn new(
-        namespace: Namespace,
+        paths: impl Into<super::field::Paths>,
         field: String,
         kind: Kind,
         rule: String,
         reason: Option<String>,
         params: Params,
     ) -> Self {
+        let paths = paths.into();
         Self {
-            external: None,
-            namespace,
+            external: paths.external,
+            namespace: paths.rust,
             field,
             kind,
             rule,

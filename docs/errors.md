@@ -71,9 +71,13 @@ A field-level `rename` overrides `rename_all`. Both use the serialization direct
 
 Use Rust names in `partial`, `except`, `filter`, sibling references and `valid.field(...)`. Parameters retain their original values. Both `Field` and `FieldError` expose the two names. Fields marked `skip` or `skip_serializing` still run their rules and keep Rust diagnostics, as do errors on the flattened wrapper itself.
 
+A custom rule on an array element sees the same full Rust path as the returned error, such as `Order.places[1].line`. With `dive(keys(nested), values(nested))`, each side uses its own Serde names. If a parent callback supplies a path through a map with two nested sides, the suffix keeps its Rust spelling because the selector alone cannot identify the side.
+
 ### Flattening and collisions
 
 Pair `#[serde(flatten)]` with `#[validate(nested)]` for a nested record. Duplicate serialized names in one object, including statically known flattened fields, fail compilation. Optional and conditionally serialized fields reserve their declared names.
+
+A struct reserves its `#[serde(tag = "kind")]` key when flattened. For an enum with a tag and a content key, a unit variant emits only the tag. Both `Empty {}` and `Tuple()` reserve the content key as well. A collision with a parent field returns `Error::InvalidData`.
 
 Flattened `BTreeMap` and `HashMap` keys use their `Display` text. Entering the record checks these maps for collisions before running rules, even for a partial selection. Duplicate keys return `Error::InvalidData`. This requires scanning the flattened maps. Ordinary maps retain selective lookup.
 

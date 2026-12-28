@@ -139,12 +139,12 @@ impl<'a> Frame<'a> {
                         let Some((key, raw)) = iter.next() else {
                             return Ok(None);
                         };
-                        path.push_str(key_path.key(FieldTarget::new("", ""), key).field_name());
+                        path.push_str(key_path.key(FieldTarget::new(""), key).field_name());
                         if let Some(keys) = keys {
                             keys.group
                                 .execute_spec(
                                     errors,
-                                    FieldTarget::new("", path),
+                                    FieldTarget::new(path),
                                     &key.as_str(),
                                     context,
                                     access,
@@ -156,7 +156,7 @@ impl<'a> Frame<'a> {
                     }
                     _ => unreachable!(),
                 };
-                let target = FieldTarget::new("", path);
+                let target = FieldTarget::new(path);
                 if raw.is_null()
                     && let Some(ty) = node.ty
                 {
@@ -175,7 +175,7 @@ impl<'a> Frame<'a> {
             }
         }
         for (i, (name, field, value)) in access.fields(self.field).enumerate() {
-            let target = FieldTarget::new(path, name);
+            let target = FieldTarget::schema(path, name);
             if field.check(target, &value, access, context, errors).await? {
                 self.field += i + 1;
                 return Ok(Some(Child {
@@ -188,9 +188,9 @@ impl<'a> Frame<'a> {
         }
         for name in access.unknown() {
             let target = if super::path::is_identifier(name) {
-                FieldTarget::new(path, name)
+                FieldTarget::schema(path, name)
             } else {
-                key_path.key(FieldTarget::new("", path), name)
+                key_path.key(FieldTarget::new(path), name)
             };
             errors.push(field_error(
                 context,
@@ -214,10 +214,7 @@ impl<'a> Frame<'a> {
     ) -> Result<bool, Error> {
         self.parent = path.len();
         if let Some(name) = child.name {
-            if !path.is_empty() {
-                path.push('.');
-            }
-            path.push_str(name);
+            super::path::append(path, name);
         }
         self.base = path.len();
         self.field = 0;
@@ -253,7 +250,7 @@ impl<'a> Frame<'a> {
                 path.truncate(self.base);
                 write!(path, "[{index}]").expect("writing to a String");
                 let Some(object) = value.as_object() else {
-                    type_error(context, errors, FieldTarget::new("", path), value, "object")?;
+                    type_error(context, errors, FieldTarget::new(path), value, "object")?;
                     continue;
                 };
                 self.row.load(object);
@@ -342,7 +339,7 @@ pub(super) fn preflight_fields(
     access.load(&object);
 
     for (name, field, value) in access.fields(0) {
-        let target = FieldTarget::new(parent, name);
+        let target = FieldTarget::schema(parent, name);
         field
             .group
             .validate_with_fields(target, &value, context, &access)?;
@@ -362,7 +359,7 @@ fn preflight_children(context: &Context<'_>, parent: &str, field: &Node) -> Resu
     if let Some(entries) = field.entries.as_deref() {
         let access = Row::new(&EMPTY, false);
         let check = |name: &str, entry: &Node| {
-            let target = FieldTarget::new(parent, name);
+            let target = FieldTarget::schema(parent, name);
             entry.group.validate_with_fields(
                 target,
                 &Field::new(None, entry.ty, false),
